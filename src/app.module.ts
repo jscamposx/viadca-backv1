@@ -62,9 +62,9 @@ import { PdfModule } from './pdf/pdf.module';
       useFactory: (configService: ConfigService): TypeOrmModuleOptions => {
         const isProd = configService.get<string>('NODE_ENV') === 'production';
 
-        // ⚠️ PRODUCCIÓN: synchronize debe ser false y usar migraciones
-        // 🔧 DESARROLLO: Sincronización forzada activada
-        const synchronize = !isProd ? true : configService.get<string>('DB_SYNCHRONIZE') === 'true';
+        // TEMPORAL: forzado para sincronizar el cambio de esquema en producción.
+        // Revertir a migraciones y synchronize=false al terminar la actualización.
+        const synchronize = true;
         const logging = configService.get<string>('DB_LOGGING') === 'true';
         const sslEnabled = configService.get<string>('DB_SSL') === 'true';
 
