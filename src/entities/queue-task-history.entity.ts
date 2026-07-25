@@ -59,7 +59,16 @@ export class QueueTaskHistory extends SoftDeleteEntity {
   @Column({ type: 'int', nullable: true })
   executionTimeMs: number; // Tiempo de ejecución
 
-  @Column({ type: 'int', nullable: true })
+  @Column({
+    type: 'bigint',
+    nullable: true,
+    // MySQL returns BIGINT columns as strings. Durations represented by Date
+    // differences remain within JavaScript's safe integer range.
+    transformer: {
+      to: (value: number | null) => value,
+      from: (value: string | null) => (value === null ? null : Number(value)),
+    },
+  })
   totalTimeMs: number; // Tiempo total (espera + ejecución)
 
   // Información adicional
