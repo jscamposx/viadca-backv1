@@ -141,7 +141,20 @@ DB_PORT=3306
 DB_USERNAME=usuario
 DB_PASSWORD=clave
 DB_DATABASE=viadca
+
+# TLS/SSL (opcional)
+DB_SSL=false
+# El CA va como valor de la variable, no como archivo. Admite PEM con \n escapados,
+# PEM multilínea entre comillas o PEM en base64.
+DB_SSL_CA="-----BEGIN CERTIFICATE-----\nMIID...\n-----END CERTIFICATE-----\n"
+# Por defecto: true si hay DB_SSL_CA, false si no.
+DB_SSL_REJECT_UNAUTHORIZED=true
+DB_LOGGING=false
 ```
+
+> Con `DB_SSL_CA` presente el TLS queda activo aunque `DB_SSL` no sea `true`, y el
+> certificado del servidor se valida contra ese CA (`rejectUnauthorized=true`).
+> Sin CA, `DB_SSL=true` conecta con TLS sin validar el certificado.
 
 ### 🔑 JWT
 
@@ -282,7 +295,7 @@ Configuración pública.
 * DTOs estrictos + whitelist + forbidNonWhitelisted.
 * CORS restringido.
 * Compresión y payload limitado.
-* `synchronize: true` solo en desarrollo.
+* `synchronize` desactivado: los cambios de esquema van por migraciones.
 
 ---
 

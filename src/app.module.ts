@@ -62,13 +62,13 @@ import { PdfModule } from './pdf/pdf.module';
       useFactory: (configService: ConfigService): TypeOrmModuleOptions => {
         const isProd = configService.get<string>('NODE_ENV') === 'production';
 
-        // TEMPORAL: forzado para sincronizar el cambio de esquema en producción.
-        // Revertir a migraciones y synchronize=false al terminar la actualización.
-        const synchronize = true;
+        // Sincronización desactivada de momento: el esquema se gestiona con migraciones.
+        // Para reactivarla temporalmente en desarrollo, cambiar a:
+        // const synchronize = !isProd && configService.get<string>('DB_SYNCHRONIZE') === 'true';
+        const synchronize = false;
         const logging = configService.get<string>('DB_LOGGING') === 'true';
-        const sslEnabled = configService.get<string>('DB_SSL') === 'true';
 
-        console.log(`🔧 MODO DESARROLLO: synchronize=${synchronize} (forzado en desarrollo)`);
+        console.log(`🔧 TypeORM: synchronize=${synchronize} (desactivado)`);
 
         const type = configService.get<string>('DB_TYPE') as any;
         if (!type) {
@@ -82,6 +82,66 @@ import { PdfModule } from './pdf/pdf.module';
           return `${val.substring(0, 2)}***${val.substring(val.length - 2)}`;
         };
 
+        // Cuenta los delimitadores PEM. Un bundle puede traer varios certificados,
+        // así que cada "-----BEGIN ... CERTIFICATE-----" debe tener su "-----END ...-----".
+        const countPemMarkers = (pem: string, marker: 'BEGIN' | 'END') =>
+          (pem.match(new RegExp(`-----${marker} [A-Z ]*CERTIFICATE-----`, 'g')) ?? [])
+            .length;
+
+        // El certificado CA viaja dentro de la variable DB_SSL_CA (no se lee de disco).
+        // Acepta: PEM multilínea, PEM en una sola línea con \n escapados, o el PEM en base64.
+        const parseSslCa = (value?: string): string | undefined => {
+          const raw = value?.trim();
+          if (!raw) return undefined;
+
+          const pem = raw.includes('-----BEGIN')
+            ? raw.replace(/\\n/g, '\n')
+            : Buffer.from(raw, 'base64').toString('utf8');
+
+          const begins = countPemMarkers(pem, 'BEGIN');
+          const ends = countPemMarkers(pem, 'END');
+
+          if (begins === 0 && ends === 0) {
+            throw new Error(
+              '❌ DB_SSL_CA no contiene un certificado PEM (ni texto PEM ni PEM en base64). Pega el contenido completo del archivo .pem.',
+            );
+          }
+
+          // Pegado incompleto: falta el cierre o el encabezado de algún bloque.
+          if (begins !== ends) {
+            throw new Error(
+              `❌ DB_SSL_CA está incompleto: ${begins} línea(s) "-----BEGIN CERTIFICATE-----" y ${ends} "-----END CERTIFICATE-----". Copia el .pem completo, incluidas ambas líneas de cada certificado.`,
+            );
+          }
+
+          // El cierre debe ir después de la apertura.
+          if (pem.lastIndexOf('-----END') < pem.indexOf('-----BEGIN')) {
+            throw new Error(
+              '❌ DB_SSL_CA tiene los delimitadores PEM en orden inválido: "-----END CERTIFICATE-----" aparece antes de "-----BEGIN CERTIFICATE-----".',
+            );
+          }
+
+          return pem;
+        };
+
+        const sslCa = parseSslCa(configService.get<string>('DB_SSL_CA'));
+        // Basta con subir el CA para que TLS quede activo; DB_SSL=true sigue funcionando.
+        const sslEnabled =
+          configService.get<string>('DB_SSL') === 'true' || Boolean(sslCa);
+        const rejectUnauthorizedEnv = configService.get<string>(
+          'DB_SSL_REJECT_UNAUTHORIZED',
+        );
+        const rejectUnauthorized =
+          rejectUnauthorizedEnv !== undefined && rejectUnauthorizedEnv !== ''
+            ? rejectUnauthorizedEnv === 'true'
+            : Boolean(sslCa);
+        const sslOptions = sslEnabled
+          ? {
+            ...(sslCa ? { ca: sslCa } : {}),
+            rejectUnauthorized,
+          }
+          : undefined;
+
         const rawDbEnvLog = {
           NODE_ENV: configService.get<string>('NODE_ENV'),
           DB_TYPE: configService.get<string>('DB_TYPE'),
@@ -91,17 +151,14 @@ import { PdfModule } from './pdf/pdf.module';
           DB_PASSWORD: mask(configService.get<string>('DB_PASSWORD')),
           DB_DATABASE: configService.get<string>('DB_DATABASE'),
           DB_SSL: configService.get<string>('DB_SSL'),
+          DB_SSL_CA: sslCa
+            ? `presente (${countPemMarkers(sslCa, 'BEGIN')} cert(s), ${sslCa.length} chars)`
+            : undefined,
+          DB_SSL_REJECT_UNAUTHORIZED: rejectUnauthorized,
           DB_LOGGING: configService.get<string>('DB_LOGGING'),
-          DB_SYNCHRONIZE: configService.get<string>('DB_SYNCHRONIZE'),
         };
 
         console.log('🧪 Variables de entorno (DB) detectadas:', rawDbEnvLog);
-
-        // ⚠️ Advertencia si synchronize está activo en producción
-        if (isProd && synchronize) {
-          console.warn('⚠️  PELIGRO: DB_SYNCHRONIZE=true en PRODUCCIÓN. Esto puede causar pérdida de datos.');
-          console.warn('⚠️  Recomendación: Usar DB_SYNCHRONIZE=false y migraciones en producción.');
-        }
 
         // Validar variables de entorno críticas
         const dbHost = configService.get<string>('DB_HOST');
@@ -140,18 +197,8 @@ import { PdfModule } from './pdf/pdf.module';
           ],
           synchronize,
           logging,
-          ssl: sslEnabled
-            ? {
-              rejectUnauthorized: false,
-            }
-            : undefined,
-          extra: sslEnabled
-            ? {
-              ssl: {
-                rejectUnauthorized: false,
-              },
-            }
-            : undefined,
+          ssl: sslOptions,
+          extra: sslOptions ? { ssl: sslOptions } : undefined,
         };
 
         console.log('🔌 DB Config:', {
@@ -162,7 +209,9 @@ import { PdfModule } from './pdf/pdf.module';
           username: baseConfig.username,
           synchronize: baseConfig.synchronize,
           logging: baseConfig.logging,
-          ssl: !!sslEnabled,
+          ssl: sslEnabled,
+          sslCa: Boolean(sslCa),
+          rejectUnauthorized: sslEnabled ? rejectUnauthorized : undefined,
           NODE_ENV: process.env.NODE_ENV,
         });
 
