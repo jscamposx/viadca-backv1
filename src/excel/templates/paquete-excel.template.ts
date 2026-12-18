@@ -1,7 +1,10 @@
+import { Logger } from '@nestjs/common';
 import * as ExcelJS from 'exceljs';
 import { Paquete } from '../../paquetes/entidades/paquete.entity';
 import * as fs from 'fs';
 import * as path from 'path';
+
+const logger = new Logger('PaqueteExcelTemplate');
 
 /**
  * ═══════════════════════════════════════════════════════════════════════════
@@ -561,7 +564,7 @@ export class PaqueteExcelTemplate {
         } as any);
       }
     } catch (error: any) {
-      console.warn('No se pudo cargar el logo para el Excel:', error.message);
+      logger.warn(`No se pudo cargar el logo para el Excel: ${error.message}`);
     }
 
     this.currentRow += 3;

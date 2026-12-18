@@ -1,21 +1,26 @@
 import { NestFactory, Reflector } from '@nestjs/core';
 import { AppModule } from './app.module';
 import * as compression from 'compression';
-import { ValidationPipe, ClassSerializerInterceptor, BadRequestException } from '@nestjs/common';
+import {
+  ValidationPipe,
+  ClassSerializerInterceptor,
+  BadRequestException,
+  Logger,
+} from '@nestjs/common';
 import { json, urlencoded } from 'express';
 import * as cookieParser from 'cookie-parser';
 import helmet from 'helmet';
+import { ConfigService } from '@nestjs/config';
+import { AppConfig } from './core/config';
+
+const logger = new Logger('Bootstrap');
 
 async function bootstrap() {
-  console.log('--------------------------------------------------');
-  console.log('🚀 Iniciando aplicación...');
-  console.log('📂 Directorio actual (CWD):', process.cwd());
-  console.log('🌍 NODE_ENV:', process.env.NODE_ENV);
-  console.log('🔌 PORT:', process.env.PORT);
-  console.log('🔗 FRONTEND_URL:', process.env.FRONTEND_URL);
-  console.log('--------------------------------------------------');
-
   const app = await NestFactory.create(AppModule);
+
+  // La configuración ya está validada por `core/config`: si FRONTEND_URL falta
+  // en producción, la app no ha llegado hasta aquí.
+  const appConfig = app.get(ConfigService).get<AppConfig>('app')!;
 
   // 🔒 Seguridad: Helmet.js - Cabeceras HTTP seguras
   app.use(
@@ -37,21 +42,34 @@ async function bootstrap() {
     }),
   );
 
-  app.use(json({ limit: '200mb' }));
-  app.use(urlencoded({ limit: '200mb', extended: true }));
+  // Las imágenes viajan como URL (máx. 2000 caracteres en CreateImagenDto), no
+  // como base64, así que 2mb cubre de sobra el cuerpo JSON más grande que
+  // produce el panel. Un límite de 200mb era un vector de DoS por memoria.
+  app.use(json({ limit: '2mb' }));
+  app.use(urlencoded({ limit: '2mb', extended: true }));
 
   app.getHttpAdapter().getInstance().set('trust proxy', true);
 
-  const isProd = process.env.NODE_ENV === 'production';
-  const frontendUrl = process.env.FRONTEND_URL;
+  const allowedOrigins = appConfig.allowedOrigins;
 
-  if (isProd && !frontendUrl) {
-    throw new Error('❌ Variable de entorno FRONTEND_URL no configurada en producción');
-  }
-
-  // 🔥 AQUI ESTÁ EL CAMBIO CLAVE PARA CORS
+  // Whitelist explícita. Antes era `origin: true`, que reflejaba cualquier
+  // origen con `credentials: true`: cualquier sitio podía hacer peticiones
+  // autenticadas con la cookie de sesión de la víctima.
   app.enableCors({
-    origin: true, // Refleja dinámicamente el origen exacto que hace la petición
+    origin: (origin, callback) => {
+      // Sin cabecera Origin: peticiones del mismo servidor, curl, health checks.
+      if (!origin) return callback(null, true);
+
+      if (allowedOrigins.includes(origin.replace(/\/$/, ''))) {
+        return callback(null, true);
+      }
+
+      // Se deniega sin lanzar error: el navegador bloquea la respuesta por
+      // ausencia de cabeceras CORS, y el servidor no devuelve un 500 por cada
+      // preflight ajeno.
+      logger.warn(`Origen bloqueado por CORS: ${origin}`);
+      return callback(null, false);
+    },
     credentials: true,
     methods: 'GET,HEAD,PUT,PATCH,POST,DELETE,OPTIONS',
     allowedHeaders: 'Content-Type, Accept, Authorization, X-Requested-With',
@@ -59,11 +77,22 @@ async function bootstrap() {
 
   app.use(cookieParser());
 
-  // ValidationPipe global - Configuración permisiva para query params dinámicos
+  // ValidationPipe global.
   app.useGlobalPipes(
     new ValidationPipe({
-      whitelist: false, // NO remueve propiedades (para permitir todos los campos del DTO)
-      forbidNonWhitelisted: false, // PERMITE propiedades no decoradas (necesario para filtros dinámicos en query params)
+      // Descarta las propiedades que el DTO no declara. Antes estaba en
+      // `false` porque `PaginationDto` tenía `[key: string]: any` y aceptaba
+      // cualquier filtro; ahora cada recurso declara los suyos
+      // (`PaquetesQueryDto`, `MayoristasQueryDto`), así que activarlo ya no
+      // rompe el filtrado del panel de administración.
+      whitelist: true,
+      // En `false` a propósito: una propiedad desconocida se descarta en
+      // silencio en vez de devolver 400. Ponerlo en `true` haría fallar
+      // cualquier petición con un parámetro de más (un `_t=123` para romper
+      // caché, un `utm_*`), y eso sí sería un cambio incompatible para el
+      // frontend. La lista blanca de cada servicio sigue lanzando 400 para los
+      // filtros que sí llegan y no reconoce.
+      forbidNonWhitelisted: false,
       transform: true, // Transforma los tipos automáticamente
       transformOptions: {
         enableImplicitConversion: true, // Convierte tipos automáticamente
@@ -71,14 +100,14 @@ async function bootstrap() {
       },
       enableDebugMessages: false,
       disableErrorMessages: false,
-      exceptionFactory: (errors) => {
-        console.error('❌ [GLOBAL VALIDATION] Errores:', JSON.stringify(errors, null, 2));
-        return new BadRequestException({
+      // Se conserva la forma de la respuesta que ya consume el frontend; lo que
+      // se elimina es el volcado del payload rechazado a stdout.
+      exceptionFactory: (errors) =>
+        new BadRequestException({
           message: errors,
           error: 'Bad Request',
           statusCode: 400,
-        });
-      },
+        }),
     }),
   );
 
@@ -86,6 +115,14 @@ async function bootstrap() {
 
   app.use(compression());
 
-  await app.listen(process.env.PORT ?? 3000);
+  const port = appConfig.port;
+  await app.listen(port);
+
+  logger.log(`Aplicación escuchando en el puerto ${port}`);
+  logger.log(`Orígenes permitidos por CORS: ${allowedOrigins.length}`);
 }
-bootstrap().catch((err) => console.error(err));
+
+bootstrap().catch((err) => {
+  logger.error('Fallo al iniciar la aplicación', err?.stack ?? err);
+  process.exit(1);
+});

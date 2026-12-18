@@ -1,12 +1,11 @@
 import { Module } from '@nestjs/common';
-import { CacheModule } from '@nestjs/cache-manager';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { Paquete } from './entidades/paquete.entity';
 import {
   PaquetesController,
   PaquetesPublicController,
-} from '../paquetes/paquetes.controller';
-import { PaquetesService } from '../paquetes/paquetes.service';
+} from './paquetes.controller';
+import { PaquetesService } from './paquetes.service';
 import { PaquetesNotificacionService } from './paquetes-notificacion.service';
 import { Destino } from '../entities/destino.entity';
 import { Imagen } from '../entities/imagen.entity';
@@ -34,7 +33,6 @@ import { UsuariosModule } from '../usuarios/usuarios.module';
     ExcelModule,
     PdfModule,
     UsuariosModule,
-    CacheModule.register({ ttl: 30, max: 500 }),
   ],
   controllers: [PaquetesController, PaquetesPublicController],
   providers: [PaquetesService, PaquetesNotificacionService],

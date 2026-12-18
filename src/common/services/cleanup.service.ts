@@ -1,5 +1,7 @@
-import { Injectable, Logger } from '@nestjs/common';
-import { Cron, CronExpression } from '@nestjs/schedule';
+import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import { SchedulerRegistry } from '@nestjs/schedule';
+import { CronJob } from 'cron';
+import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, LessThan, IsNull, Not } from 'typeorm';
 import { Paquete } from '../../paquetes/entidades/paquete.entity';
@@ -7,12 +9,21 @@ import { Usuario } from '../../entities/usuario.entity';
 import { Mayoristas } from '../../entities/mayoristas.entity';
 import { Imagen } from '../../entities/imagen.entity';
 import { CloudinaryService } from '../../cloudinary/cloudinary.service';
-import { getCleanupConfig, CleanupConfig } from '../config/cleanup.config';
+import { CleanupConfig } from '../../core/config';
+
+const CRON_LIMPIEZA = 'limpieza-automatica';
 
 @Injectable()
-export class CleanupService {
+export class CleanupService implements OnModuleInit {
   private readonly logger = new Logger(CleanupService.name);
   private readonly config: CleanupConfig;
+
+  /**
+   * Guardia contra solapamientos: si una ejecución tarda más que el intervalo
+   * (o se dispara manualmente desde el panel de admin mientras corre el cron),
+   * la segunda se descarta en vez de duplicar borrados.
+   */
+  private ejecutando = false;
 
   constructor(
     @InjectRepository(Paquete)
@@ -24,23 +35,53 @@ export class CleanupService {
     @InjectRepository(Imagen)
     private imagenRepository: Repository<Imagen>,
     private cloudinaryService: CloudinaryService,
+    private readonly configService: ConfigService,
+    private readonly schedulerRegistry: SchedulerRegistry,
   ) {
-    this.config = getCleanupConfig();
+    this.config = this.configService.get<CleanupConfig>('cleanup')!;
+  }
+
+  /**
+   * Registra el cron con la hora configurada.
+   *
+   * Antes el decorador era `@Cron('0 2 * * *')` fijo y dentro del método se
+   * comparaba la hora actual con `CLEANUP_HOUR`/`CLEANUP_MINUTE`. El efecto era
+   * que cualquier valor distinto de las 02:00 **desactivaba la limpieza por
+   * completo**: el cron disparaba a las 2, la comparación fallaba y el método
+   * salía sin hacer nada.
+   */
+  onModuleInit(): void {
+    const { cleanupMinute, cleanupHour } = this.config;
+    const expresion = `${cleanupMinute} ${cleanupHour} * * *`;
+
+    // `CronJob.from` en lugar del constructor con parámetros, que está
+    // deprecado en cron v5 y desaparece en v6.
+    const job = CronJob.from({
+      cronTime: expresion,
+      onTick: () => {
+        void this.runAutomaticCleanup();
+      },
+    });
+
+    this.schedulerRegistry.addCronJob(CRON_LIMPIEZA, job as never);
+    job.start();
+
     this.logger.log(
-      `Configuración de limpieza cargada: ${JSON.stringify(this.config)}`,
+      `Limpieza automática programada a las ${String(cleanupHour).padStart(2, '0')}:${String(
+        cleanupMinute,
+      ).padStart(2, '0')} (retención: ${this.config.retentionDays} días)`,
     );
   }
 
-  @Cron('0 2 * * *')
   async runAutomaticCleanup(): Promise<void> {
-    const now = new Date();
-    if (
-      now.getHours() !== this.config.cleanupHour ||
-      now.getMinutes() !== this.config.cleanupMinute
-    ) {
+    if (this.ejecutando) {
+      this.logger.warn(
+        'Se omite esta ejecución de limpieza: ya hay una en curso',
+      );
       return;
     }
 
+    this.ejecutando = true;
     this.logger.log('Iniciando limpieza automática...');
 
     try {
@@ -55,6 +96,8 @@ export class CleanupService {
       this.logger.log('Limpieza automática completada exitosamente');
     } catch (error) {
       this.logger.error('Error durante la limpieza automática:', error);
+    } finally {
+      this.ejecutando = false;
     }
   }
 

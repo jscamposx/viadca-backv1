@@ -103,7 +103,7 @@ export class AdminUsuariosController {
   @UseGuards(AdminGuard)
   @UseInterceptors(CacheInterceptor)
   // @CacheKey('admin:usuarios:stats')
-  @CacheTTL(30)
+  @CacheTTL(30 * 1000) // 30 segundos
   async getStats() {
     return this.usuariosService.getUserStats();
   }

@@ -1,4 +1,6 @@
-import { Injectable, NotFoundException, InternalServerErrorException, Logger, BadRequestException } from '@nestjs/common';
+import { Injectable, NotFoundException, InternalServerErrorException, Logger, BadRequestException, Inject } from '@nestjs/common';
+import { CACHE_MANAGER } from '@nestjs/cache-manager';
+import type { Cache } from 'cache-manager';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository, QueryRunner, DataSource } from 'typeorm';
 import { Paquete } from './entidades/paquete.entity';
@@ -14,13 +16,14 @@ import { UpdateImagenDto } from './dto/update-imagen.dto';
 import { generarCodigo } from '../utils/generar-url.util';
 import { PaqueteListDto } from './dto/paquete-list.dto';
 import { UpdateHotelDto } from './dto/update-hotel.dto';
-import { PaginationDto, PaginatedResponse } from './dto/pagination.dto';
+import { PaginatedResponse } from './dto/pagination.dto';
+import { PaquetesQueryDto } from './dto/paquetes-query.dto';
 import { CloudinaryService } from '../cloudinary/cloudinary.service';
 import { SoftDeleteService } from '../common/services/soft-delete.service';
 import { PaquetePublicListDto } from './dto/paquete-public-list.dto';
 import { Usuario } from '../entities/usuario.entity';
 import { PaquetesNotificacionService } from './paquetes-notificacion.service';
-import axios from 'axios';
+import { descargarImagenRemota } from '../common/security/safe-image-fetcher';
 
 @Injectable()
 export class PaquetesService extends SoftDeleteService<Paquete> {
@@ -44,49 +47,104 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
     private readonly cloudinaryService: CloudinaryService,
     private readonly notificacionService: PaquetesNotificacionService,
     private readonly dataSource: DataSource,
+    @Inject(CACHE_MANAGER) private readonly cache: Cache,
   ) {
     super(paqueteRepository);
   }
 
   /**
-   * Mapea nombres de campos del frontend a nombres de columnas de la base de datos
-   * Esto permite que el frontend use nombres amigables y el backend los traduzca
+   * Clave del listado público cacheado (ver `@CacheKey` en
+   * `PaquetesPublicController.findAllPublicSimple`).
    */
-  private mapearCampoFiltro(campo: string): string {
-    const mapeo: Record<string, string> = {
+  private static readonly CACHE_KEY_LISTADO_PUBLICO = 'paquetes:publico:simple';
+
+  /**
+   * Invalida el listado público tras una mutación.
+   *
+   * Hasta ahora no existía invalidación ninguna, pero daba igual: el TTL real
+   * era de 300 ms. Al corregirlo a 5 minutos (bloque F), sin esto un paquete
+   * nuevo tardaría hasta 5 minutos en aparecer en la web.
+   */
+  private async invalidarCacheListadoPublico(): Promise<void> {
+    try {
+      await this.cache.del(PaquetesService.CACHE_KEY_LISTADO_PUBLICO);
+    } catch (error) {
+      // Un fallo al invalidar no debe tumbar la operación de negocio.
+      this.logger.warn(
+        `No se pudo invalidar la caché del listado público: ${error instanceof Error ? error.message : error}`,
+      );
+    }
+  }
+
+  /** Sobrescrito para invalidar la caché del listado público. */
+  async softDelete(id: string): Promise<boolean> {
+    const resultado = await super.softDelete(id);
+    await this.invalidarCacheListadoPublico();
+    return resultado;
+  }
+
+  /** Sobrescrito para invalidar la caché del listado público. */
+  async restore(id: string): Promise<boolean> {
+    const resultado = await super.restore(id);
+    await this.invalidarCacheListadoPublico();
+    return resultado;
+  }
+
+  /**
+   * Lista blanca de filtros: nombre que usa el frontend -> columna real.
+   *
+   * Es la ÚNICA fuente de columnas filtrables. Cualquier clave fuera de este
+   * mapa se rechaza con 400; antes se interpolaba como `p.${campo}` dentro del
+   * SQL, de modo que un query param arbitrario llegaba a la consulta.
+   */
+  private static readonly FILTROS_PERMITIDOS: Readonly<Record<string, string>> =
+    {
       // Campos de paquete
-      'activo': 'p.activo',
-      'favorito': 'p.favorito',
-      'tipoAcceso': 'p.tipoAcceso',
-      'moneda': 'p.moneda',
-      'titulo': 'p.titulo',
-      'personas': 'p.personas',
-      'precio_total': 'p.precio_total',
-      'descuento': 'p.descuento',
-      
+      activo: 'p.activo',
+      favorito: 'p.favorito',
+      tipoAcceso: 'p.tipoAcceso',
+      moneda: 'p.moneda',
+      titulo: 'p.titulo',
+      personas: 'p.personas',
+      precio_total: 'p.precio_total',
+      descuento: 'p.descuento',
+
       // Campos de mayorista (join)
-      'mayorista': 'mayoristas.nombre',
-      'mayoristaNombre': 'mayoristas.nombre',
-      'mayoristaId': 'mayoristas.id',
-      'tipoProducto': 'mayoristas.tipo_producto',
-      
-      // Si el campo no está mapeado, intentar buscarlo en la entidad principal
-      // Esto permite agregar nuevos filtros sin modificar este mapeo
+      mayorista: 'mayoristas.nombre',
+      mayoristaNombre: 'mayoristas.nombre',
+      mayoristaId: 'mayoristas.id',
+      tipoProducto: 'mayoristas.tipo_producto',
     };
 
-    return mapeo[campo] || `p.${campo}`;
+  /** Lista blanca de ordenamientos. Refleja el `@IsIn` de `PaginationDto`. */
+  private static readonly ORDENAMIENTOS_PERMITIDOS: Readonly<
+    Record<string, string>
+  > = {
+    titulo: 'p.titulo',
+    precio_total: 'p.precio_total',
+    fecha_inicio: 'p.fecha_inicio',
+    activo: 'p.activo',
+    created_at: 'p.creadoEn',
+  };
+
+  private mapearCampoFiltro(campo: string): string {
+    const columna = PaquetesService.FILTROS_PERMITIDOS[campo];
+
+    if (!columna) {
+      throw new BadRequestException(`Filtro no permitido: ${campo}`);
+    }
+
+    return columna;
   }
 
   private mapearCampoOrdenamiento(campo: string): string {
-    const mapeo: Record<string, string> = {
-      'titulo': 'p.titulo',
-      'precio_total': 'p.precio_total',
-      'fecha_inicio': 'p.fecha_inicio',
-      'activo': 'p.activo',
-      'created_at': 'p.creadoEn',
-    };
+    const columna = PaquetesService.ORDENAMIENTOS_PERMITIDOS[campo];
 
-    return mapeo[campo] || 'p.creadoEn';
+    if (!columna) {
+      throw new BadRequestException(`Ordenamiento no permitido: ${campo}`);
+    }
+
+    return columna;
   }
 
   async create(createPaqueteDto: CreatePaqueteDto): Promise<Paquete> {
@@ -300,6 +358,8 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
           });
       }
 
+      await this.invalidarCacheListadoPublico();
+
       return paqueteGuardado;
     } catch (error) {
       // Rollback de la transacción en caso de error
@@ -336,7 +396,11 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
       ...imagenProcessed,
       paquete,
     });
-    return this.imagenRepository.save(nuevaImagen);
+    const imagenGuardada = await this.imagenRepository.save(nuevaImagen);
+
+    await this.invalidarCacheListadoPublico();
+
+    return imagenGuardada;
   }
 
   async findAllPaquetes(): Promise<PaqueteListDto[]> {
@@ -370,7 +434,7 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
   }
 
   async findAllPaginated(
-    paginationDto: PaginationDto,
+    paginationDto: PaquetesQueryDto,
   ): Promise<PaginatedResponse<PaqueteListDto>> {
     const { 
       page = 1, 
@@ -404,29 +468,40 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
       ([key]) => !['page', 'limit', 'search', 'noPagination', 'sortBy', 'sortOrder'].includes(key)
     );
 
-    filtrosAplicables.forEach(([key, value]) => {
+    filtrosAplicables.forEach(([key, value], indice) => {
       if (value === undefined || value === null || value === '') return;
 
-      // Mapeo de campos del frontend a campos de la base de datos
+      // Mapeo de campos del frontend a campos de la base de datos.
+      // Lanza 400 si la clave no está en la lista blanca.
       const campoMapeado = this.mapearCampoFiltro(key);
-      
+
+      // El nombre del placeholder se genera aquí y nunca proviene de la
+      // entrada: así la clave del query param no toca el texto del SQL.
+      const param = `filtro_${indice}`;
+
       // Transformar string a boolean si es necesario
       let valorTransformado = value;
       if (value === 'true') valorTransformado = true;
       if (value === 'false') valorTransformado = false;
-      
+
       // Si el valor es booleano
       if (typeof valorTransformado === 'boolean') {
-        qb.andWhere(`${campoMapeado} = :${key}`, { [key]: valorTransformado });
+        qb.andWhere(`${campoMapeado} = :${param}`, {
+          [param]: valorTransformado,
+        });
       }
       // Si es un filtro de texto (like para nombres, etc.)
       else if (key === 'mayorista' || key.includes('nombre')) {
         const likeValue = `%${String(valorTransformado).toLowerCase()}%`;
-        qb.andWhere(`LOWER(${campoMapeado}) LIKE :${key}`, { [key]: likeValue });
+        qb.andWhere(`LOWER(${campoMapeado}) LIKE :${param}`, {
+          [param]: likeValue,
+        });
       }
       // Filtro exacto (para enums, moneda, etc.)
       else {
-        qb.andWhere(`${campoMapeado} = :${key}`, { [key]: valorTransformado });
+        qb.andWhere(`${campoMapeado} = :${param}`, {
+          [param]: valorTransformado,
+        });
       }
     });
 
@@ -456,7 +531,10 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
 
     // Aplicar ordenamiento dinámico
     const sortColumn = this.mapearCampoOrdenamiento(sortBy);
-    qbSelect.orderBy(sortColumn, sortOrder as 'ASC' | 'DESC');
+    // La dirección se normaliza aquí además del `@IsIn` del DTO: TypeORM la
+    // interpola en el SQL tal cual.
+    const sortDirection = String(sortOrder).toUpperCase() === 'ASC' ? 'ASC' : 'DESC';
+    qbSelect.orderBy(sortColumn, sortDirection);
 
     // Aplicar paginación solo si noPagination no está activo
     if (!noPagination) {
@@ -603,9 +681,6 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
       const inicio = new Date(year_inicio, month_inicio - 1, day_inicio);
       const fin = new Date(year_fin, month_fin - 1, day_fin);
       
-      console.log('🔍 [UPDATE FECHAS] Recibido:', { fecha_inicio, fecha_fin });
-      console.log('🔍 [UPDATE FECHAS] Convertido (hora local):', { inicio, fin });
-      
       // Validar que la fecha de fin sea mayor que la de inicio
       if (fin <= inicio) {
         throw new BadRequestException(
@@ -617,12 +692,6 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
       paquete.duracion_dias = Math.ceil(diffTime / (1000 * 60 * 60 * 24)) + 1;
       paquete.fecha_inicio = inicio;
       paquete.fecha_fin = fin;
-      
-      console.log('🔍 [UPDATE FECHAS] Guardando en BD:', { 
-        fecha_inicio: paquete.fecha_inicio, 
-        fecha_fin: paquete.fecha_fin,
-        duracion_dias: paquete.duracion_dias 
-      });
     }
 
     if (mayoristasIds) {
@@ -699,10 +768,12 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
         this.notificacionService
           .notificarAccesoMultiplesUsuarios(nuevosUsuarios, paqueteActualizado)
           .catch(err =>
-            console.error('Error enviando notificaciones a nuevos usuarios:', err),
+            this.logger.error('Error enviando notificaciones a nuevos usuarios:', err),
           );
       }
     }
+
+    await this.invalidarCacheListadoPublico();
 
     return paqueteActualizado;
   }
@@ -812,9 +883,9 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
           if (imagen.tipo === 'cloudinary' && imagen.cloudinary_public_id) {
             try {
               await this.cloudinaryService.deleteFile(imagen.cloudinary_public_id);
-              console.log(`🗑️ Imagen eliminada de Cloudinary: ${imagen.cloudinary_public_id}`);
+              this.logger.log(`🗑️ Imagen eliminada de Cloudinary: ${imagen.cloudinary_public_id}`);
             } catch (error) {
-              console.error(`❌ Error al eliminar imagen de Cloudinary:`, error);
+              this.logger.error(`❌ Error al eliminar imagen de Cloudinary:`, error?.stack);
             }
           }
         }
@@ -826,9 +897,9 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
           if (imagen.tipo === 'cloudinary' && imagen.cloudinary_public_id) {
             try {
               await this.cloudinaryService.deleteFile(imagen.cloudinary_public_id);
-              console.log(`🗑️ Imagen de hotel eliminada de Cloudinary: ${imagen.cloudinary_public_id}`);
+              this.logger.log(`🗑️ Imagen de hotel eliminada de Cloudinary: ${imagen.cloudinary_public_id}`);
             } catch (error) {
-              console.error(`❌ Error al eliminar imagen de hotel:`, error);
+              this.logger.error(`❌ Error al eliminar imagen de hotel:`, error?.stack);
             }
           }
         }
@@ -837,10 +908,12 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
       // 5. Eliminar el paquete permanentemente (cascade eliminará destinos, itinerarios, hotel, imagenes)
       await this.paqueteRepository.remove(paquete);
       
-      console.log(`✅ Paquete ${id} eliminado permanentemente`);
+      this.logger.log(`✅ Paquete ${id} eliminado permanentemente`);
+      await this.invalidarCacheListadoPublico();
+
       return true;
     } catch (error) {
-      console.error(`❌ Error en hardDelete del paquete ${id}:`, error);
+      this.logger.error(`❌ Error en hardDelete del paquete ${id}:`, error?.stack);
       throw error;
     }
   }
@@ -857,14 +930,14 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
     if (imagen.tipo === 'cloudinary' && imagen.cloudinary_public_id) {
       try {
         await this.cloudinaryService.deleteFile(imagen.cloudinary_public_id);
-        console.log(
+        this.logger.log(
           `Imagen eliminada de Cloudinary: ${imagen.cloudinary_public_id}`,
         );
       } catch (error) {
-        console.error('Error al eliminar imagen de Cloudinary:', error);
+        this.logger.error('Error al eliminar imagen de Cloudinary:', error?.stack);
       }
     } else {
-      console.log(
+      this.logger.log(
         `Imagen tipo '${imagen.tipo}' no requiere eliminación de Cloudinary`,
       );
     }
@@ -875,6 +948,8 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
         `Error al eliminar imagen con ID "${imagenId}".`,
       );
     }
+
+    await this.invalidarCacheListadoPublico();
   }
 
   private async findMayoristasByIds(ids: string[]): Promise<Mayoristas[]> {
@@ -999,11 +1074,11 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
             await this.cloudinaryService.deleteFile(
               imagen.cloudinary_public_id,
             );
-            console.log(
+            this.logger.log(
               `Imagen eliminada de Cloudinary: ${imagen.cloudinary_public_id}`,
             );
           } catch (error) {
-            console.error('Error al eliminar imagen de Cloudinary:', error);
+            this.logger.error('Error al eliminar imagen de Cloudinary:', error?.stack);
           }
         }
       }
@@ -1090,11 +1165,13 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
   ): Promise<Imagen> {
     try {
       if (imageDto.tipo === 'google_places_url') {
-        // Descargar la imagen de Google Places y subirla a Cloudinary
-        const url = imageDto.contenido;
-        const response = await axios.get(url, { responseType: 'arraybuffer' });
-        const buffer = Buffer.from(response.data);
-        const mime = response.headers['content-type'] || imageDto.mime_type || 'image/jpeg';
+        // Descargar la imagen de Google Places y subirla a Cloudinary.
+        // La descarga pasa por validación anti-SSRF: HTTPS, lista blanca de
+        // dominios, bloqueo de direcciones internas, timeout y tope de tamaño.
+        const { buffer, contentType } = await descargarImagenRemota(
+          imageDto.contenido,
+        );
+        const mime = contentType || imageDto.mime_type || 'image/jpeg';
         const nombre = imageDto.nombre || 'google-places.jpg';
 
         const file: Express.Multer.File = {
@@ -1133,7 +1210,7 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
         return Object.assign(new Imagen(), imageDto);
       }
     } catch (error) {
-      console.error('Error al procesar imagen:', error);
+      this.logger.error('Error al procesar imagen:', error?.stack);
       throw new Error(`Error al procesar imagen: ${error.message}`);
     }
   }
@@ -1417,7 +1494,7 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
           creadoEn: 'DESC',
         },
       });
-      console.log(`🔐 ADMIN - Devolviendo ${paquetes.length} paquetes privados`);
+      this.logger.debug(`Admin: ${paquetes.length} paquetes privados`);
     } else {
       // Usuario normal: SOLO privados donde está autorizado (excluye link-privado)
       const allPaquetes = await this.paqueteRepository.find({
@@ -1433,19 +1510,13 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
         },
       });
 
-      console.log(`🔍 DEBUG findAllForUser - Usuario: ${userId}, Total paquetes privados: ${allPaquetes.length}`);
-
       paquetes = allPaquetes.filter(p => {
-        const autorizado = p.usuariosAutorizados?.some(u => u.id === userId) || false;
-        console.log(`🔒 Paquete PRIVADO "${p.titulo}":`, {
-          usuariosAutorizados: p.usuariosAutorizados?.map(u => u.id) || [],
-          usuarioBuscado: userId,
-          autorizado
-        });
-        return autorizado;
+        return p.usuariosAutorizados?.some((u) => u.id === userId) || false;
       });
 
-      console.log(`📦 Total paquetes privados autorizados: ${paquetes.length}`);
+      this.logger.debug(
+        `${paquetes.length} de ${allPaquetes.length} paquetes privados autorizados`,
+      );
     }
 
     return paquetes.map((paquete) => {
@@ -1496,61 +1567,46 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
    * NO requiere verificación de email, solo login
    */
   async canUserAccessPaquete(codigoUrl: string, userId?: string, userRole?: string): Promise<boolean> {
-    console.log('🔐 DEBUG canUserAccessPaquete - codigoUrl:', codigoUrl);
-    console.log('🔐 DEBUG canUserAccessPaquete - userId:', userId);
-    console.log('🔐 DEBUG canUserAccessPaquete - userRole:', userRole);
     
     const paquete = await this.paqueteRepository.findOne({
       where: { codigoUrl, eliminadoEn: null } as any,
       relations: ['usuariosAutorizados'],
     });
 
-    console.log('🔐 DEBUG canUserAccessPaquete - paquete encontrado:', !!paquete);
     if (!paquete) {
-      console.log('❌ DEBUG canUserAccessPaquete - Paquete NO encontrado');
       return false;
     }
     
-    console.log('🔐 DEBUG canUserAccessPaquete - paquete.activo:', paquete.activo);
     if (!paquete.activo) {
-      console.log('❌ DEBUG canUserAccessPaquete - Paquete NO activo');
       return false;
     }
     
     const tipoAcceso = paquete.tipoAcceso || 'publico'; // Default por si no existe
-    console.log('🔐 DEBUG canUserAccessPaquete - tipoAcceso:', tipoAcceso);
     
     // Tipo 1: PÚBLICO - Todos pueden verlo (aparece en listados)
     if (tipoAcceso === 'publico') {
-      console.log('✅ DEBUG canUserAccessPaquete - Paquete PÚBLICO, acceso permitido');
       return true;
     }
     
     // Tipo 2: LINK-PRIVADO - Cualquiera con el link puede verlo (sin login)
     if (tipoAcceso === 'link-privado') {
-      console.log('✅ DEBUG canUserAccessPaquete - Paquete LINK-PRIVADO, acceso permitido sin login');
       return true;
     }
     
     // Tipo 3: PRIVADO - Solo usuarios autorizados
-    console.log('🔒 DEBUG canUserAccessPaquete - Paquete PRIVADO, requiere autorización');
     
     // Si es privado y no hay usuario logueado, no puede acceder
     if (!userId) {
-      console.log('❌ DEBUG canUserAccessPaquete - No hay userId, acceso denegado');
       return false;
     }
     
     // Admin puede ver todos los privados
     if (userRole === 'admin') {
-      console.log('✅ DEBUG canUserAccessPaquete - Usuario es ADMIN, acceso permitido');
       return true;
     }
     
-    console.log('🔐 DEBUG canUserAccessPaquete - usuariosAutorizados IDs:', paquete.usuariosAutorizados?.map(u => u.id));
     // Verificar si el usuario está en la lista de autorizados
     const isAuthorized = paquete.usuariosAutorizados?.some(u => u.id === userId) || false;
-    console.log(`${isAuthorized ? '✅' : '❌'} DEBUG canUserAccessPaquete - Usuario ${isAuthorized ? 'AUTORIZADO' : 'NO autorizado'}`);
     
     return isAuthorized;
   }

@@ -1,0 +1,6 @@
+# pnpm 12 ya no lee el campo "pnpm" de package.json.
+# Sin esto, bcrypt y @swc/core no compilan sus binarios nativos.
+onlyBuiltDependencies:
+  - "@nestjs/core"
+  - "@swc/core"
+  - bcrypt

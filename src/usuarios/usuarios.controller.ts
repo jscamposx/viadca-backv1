@@ -22,10 +22,36 @@ import {
 import { AuthGuard } from './guards/auth.guard';
 import { User } from './decorators/user.decorator';
 import { Throttle } from '@nestjs/throttler';
+import { ConfigService } from '@nestjs/config';
+import { AppConfig } from '../core/config';
 
 @Controller('usuarios')
 export class UsuariosController {
-  constructor(private readonly usuariosService: UsuariosService) {}
+  constructor(
+    private readonly usuariosService: UsuariosService,
+    private readonly configService: ConfigService,
+  ) {}
+
+  /**
+   * Opciones de cookie derivadas de la configuración validada.
+   * La comprobación de FRONTEND_URL en producción ya la hace el arranque
+   * (`core/config/env.validation.ts`), así que aquí no se repite.
+   */
+  private opcionesCookie() {
+    const app = this.configService.get<AppConfig>('app')!;
+    const isHttps = app.isProduction && app.frontendUrl
+      ? /^https:\/\//i.test(app.frontendUrl)
+      : false;
+
+    return {
+      isHttps,
+      // Requerido cuando sameSite: 'none'
+      secure: isHttps,
+      // En local (http) usar Lax; en prod HTTPS usar None
+      sameSite: (isHttps ? 'none' : 'lax') as 'none' | 'lax',
+      domain: app.cookieDomain || undefined,
+    };
+  }
 
   @Post('register')
   @Throttle({ default: { limit: 5, ttl: 60_000 } })
@@ -45,21 +71,13 @@ export class UsuariosController {
     const result = await this.usuariosService.login(loginDto);
 
     // Config de cookie compatible con iOS/Safari y entornos locales
-    const isProd = process.env.NODE_ENV === 'production';
-    const frontendUrl = process.env.FRONTEND_URL;
-    
-    if (isProd && !frontendUrl) {
-      throw new Error('❌ Variable de entorno FRONTEND_URL no configurada en producción');
-    }
-    
-    const isHttps = isProd && frontendUrl ? /^https:\/\//i.test(frontendUrl) : false;
-    const cookieDomain = process.env.COOKIE_DOMAIN || undefined; // ej: .tudominio.com
+    const cookie = this.opcionesCookie();
 
     res.cookie('access_token', result.access_token, {
       httpOnly: true,
-      secure: isHttps, // Requerido cuando sameSite: 'none'
-      sameSite: isHttps ? 'none' : 'lax', // En local (http) usar Lax; en prod HTTPS usar None
-      domain: cookieDomain, // opcional, necesario si usas subdominios
+      secure: cookie.secure,
+      sameSite: cookie.sameSite,
+      domain: cookie.domain, // opcional, necesario si usas subdominios
       maxAge: 24 * 60 * 60 * 1000,
       path: '/',
     });
@@ -74,21 +92,13 @@ export class UsuariosController {
   @Post('logout')
   @HttpCode(200)
   async logout(@Res({ passthrough: true }) res: Response) {
-    const isProd = process.env.NODE_ENV === 'production';
-    const frontendUrl = process.env.FRONTEND_URL;
-    
-    if (isProd && !frontendUrl) {
-      throw new Error('❌ Variable de entorno FRONTEND_URL no configurada en producción');
-    }
-    
-    const isHttps = isProd && frontendUrl ? /^https:\/\//i.test(frontendUrl) : false;
-    const cookieDomain = process.env.COOKIE_DOMAIN || undefined;
+    const cookie = this.opcionesCookie();
 
     res.clearCookie('access_token', {
       path: '/',
-      domain: cookieDomain,
-      secure: isHttps,
-      sameSite: isHttps ? 'none' : 'lax',
+      domain: cookie.domain,
+      secure: cookie.secure,
+      sameSite: cookie.sameSite,
     });
     return { message: 'Sesión cerrada' };
   }

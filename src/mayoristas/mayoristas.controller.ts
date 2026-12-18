@@ -21,7 +21,7 @@ import { UpdateMayoristaDto } from './dto/update-mayorista.dto';
 import { AdminGuard } from '../usuarios/guards/admin.guard';
 import { Throttle, SkipThrottle } from '@nestjs/throttler';
 import { CacheInterceptor, /* CacheKey,*/ CacheTTL } from '@nestjs/cache-manager';
-import { PaginationDto } from '../paquetes/dto/pagination.dto';
+import { MayoristasQueryDto } from './dto/mayoristas-query.dto';
 
 @Controller('admin/mayoristas')
 @Throttle({ default: { limit: 600, ttl: 60_000 } })
@@ -48,15 +48,14 @@ export class MayoristasController {
       whitelist: false, // No remover propiedades no decoradas
       forbidUnknownValues: false, // No rechazar valores desconocidos
     })) 
-    paginationDto: PaginationDto
+    paginationDto: MayoristasQueryDto
   ) {
-    console.log('📥 Query params recibidos (mayoristas):', paginationDto);
     return this.mayoristasService.findAllPaginated(paginationDto);
   }
 
   @Get('stats/overview')
   @UseInterceptors(CacheInterceptor)
-  @CacheTTL(30)
+  @CacheTTL(30 * 1000) // 30 segundos
   getStats() {
     return this.mayoristasService.getMayoristasStats();
   }

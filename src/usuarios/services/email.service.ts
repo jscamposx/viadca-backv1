@@ -6,6 +6,7 @@ import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Contacto } from '../../entities/contacto.entity';
+import { AppConfig, MailConfig } from '../../core/config';
 
 @Injectable()
 export class EmailService {
@@ -16,22 +17,32 @@ export class EmailService {
   private logoPath: string | null;
   private readonly logoCid = 'logo';
 
+  /**
+   * Origen con el que se arman los enlaces de los correos. Es el primero de
+   * FRONTEND_URL, que desde el bloque B admite una lista separada por comas.
+   */
+  private urlFrontend(): string {
+    const app = this.configService.get<AppConfig>('app')!;
+
+    if (!app.primaryOrigin) {
+      throw new Error('❌ Variable de entorno FRONTEND_URL no configurada');
+    }
+
+    return app.primaryOrigin;
+  }
+
   constructor(
     private readonly configService: ConfigService,
     @InjectRepository(Contacto) private readonly contactoRepo: Repository<Contacto>,
   ) {
-    const host = this.configService.get<string>('SMTP_HOST');
-    const portStr = this.configService.get<string>('SMTP_PORT');
-    const user = this.configService.get<string>('SMTP_USER');
-    const pass = this.configService.get<string>('SMTP_PASS');
+    const mail = this.configService.get<MailConfig>('mail')!;
+    const { host, port, user, pass } = mail;
 
-    if (!host || !portStr || !user || !pass) {
+    if (!host || !port || !user || !pass) {
       throw new Error('❌ Variables de entorno SMTP incompletas. Verifica SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS');
     }
 
-    const port = parseInt(portStr, 10);
-    const secureEnv = this.configService.get<string>('SMTP_SECURE');
-    const secure = secureEnv ? secureEnv === 'true' : port === 465;
+    const secure = mail.secure || port === 465;
 
     this.transporter = nodemailer.createTransport({
       host,
@@ -200,10 +211,7 @@ export class EmailService {
       return;
     }
 
-    const frontendUrl = process.env.FRONTEND_URL;
-    if (!frontendUrl) {
-      throw new Error('❌ Variable de entorno FRONTEND_URL no configurada');
-    }
+    const frontendUrl = this.urlFrontend();
 
     const verificationUrl = `${frontendUrl}/verificar-correo?token=${token}`;
 
@@ -270,10 +278,7 @@ export class EmailService {
       return;
     }
 
-    const frontendUrl = process.env.FRONTEND_URL;
-    if (!frontendUrl) {
-      throw new Error('❌ Variable de entorno FRONTEND_URL no configurada');
-    }
+    const frontendUrl = this.urlFrontend();
 
     const resetUrl = `${frontendUrl}/restablecer-contraseña?token=${token}`;
 
@@ -344,10 +349,7 @@ export class EmailService {
       return;
     }
 
-    const frontendUrl = process.env.FRONTEND_URL;
-    if (!frontendUrl) {
-      throw new Error('❌ Variable de entorno FRONTEND_URL no configurada');
-    }
+    const frontendUrl = this.urlFrontend();
 
     const loginUrl = `${frontendUrl}/iniciar-sesion`;
 

@@ -1,5 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { TypeOrmModule } from '@nestjs/typeorm';
+import { ConfigService } from '@nestjs/config';
+import { SchedulerRegistry } from '@nestjs/schedule';
+import { getRepositoryToken } from '@nestjs/typeorm';
 import { CleanupService } from '../src/common/services/cleanup.service';
 import { CloudinaryService } from '../src/cloudinary/cloudinary.service';
 import { Paquete } from '../src/paquetes/entidades/paquete.entity';
@@ -8,65 +10,74 @@ import { Mayoristas } from '../src/entities/mayoristas.entity';
 import { Imagen } from '../src/entities/imagen.entity';
 
 /**
- * Archivo de prueba para el sistema de limpieza
+ * Pruebas del servicio de limpieza.
  *
- * Para ejecutar las pruebas:
- * npm test -- cleanup.service.spec.ts
- *
- * O para probar manualmente:
- * 1. Ejecutar la aplicación en modo desarrollo
- * 2. Usar los endpoints de administración
+ * Nota: hasta el bloque G del backlog este archivo NO se ejecutaba (`jest`
+ * tenía `rootDir: "src"`, así que nunca descubría `test/`). Al arreglar la
+ * configuración quedó a la vista que el espectro de dependencias del servicio
+ * había cambiado y el módulo de prueba ya no compilaba.
  */
+
+const configuracionLimpieza = {
+  retentionDays: 14,
+  cleanupHour: 4,
+  cleanupMinute: 30,
+  enableAutoHardDelete: true,
+  enableAutoImageCleanup: false,
+  enableDetailedLogs: false,
+};
+
+function repositorioMock() {
+  const execute = jest.fn().mockResolvedValue({ affected: 0 });
+
+  return {
+    createQueryBuilder: jest.fn(() => ({
+      delete: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      andWhere: jest.fn().mockReturnThis(),
+      select: jest.fn().mockReturnThis(),
+      leftJoin: jest.fn().mockReturnThis(),
+      getMany: jest.fn().mockResolvedValue([]),
+      getRawMany: jest.fn().mockResolvedValue([]),
+      execute,
+    })),
+    count: jest.fn().mockResolvedValue(0),
+    find: jest.fn().mockResolvedValue([]),
+    delete: jest.fn().mockResolvedValue({ affected: 0 }),
+  };
+}
 
 describe('CleanupService', () => {
   let service: CleanupService;
   let module: TestingModule;
+  let schedulerRegistry: { addCronJob: jest.Mock; deleteCronJob: jest.Mock };
 
   beforeEach(async () => {
+    schedulerRegistry = {
+      addCronJob: jest.fn(),
+      deleteCronJob: jest.fn(),
+    };
+
     module = await Test.createTestingModule({
-      imports: [
-        // Para pruebas reales necesitarías configurar una BD de prueba
-        // TypeOrmModule.forRoot({...}),
-        // TypeOrmModule.forFeature([Paquete, Usuario, Mayoristas, Imagen]),
-      ],
       providers: [
         CleanupService,
         {
+          provide: ConfigService,
+          useValue: {
+            get: jest.fn((clave: string) =>
+              clave === 'cleanup' ? configuracionLimpieza : undefined,
+            ),
+          },
+        },
+        { provide: SchedulerRegistry, useValue: schedulerRegistry },
+        {
           provide: CloudinaryService,
-          useValue: {
-            deleteFile: jest.fn(),
-          },
+          useValue: { deleteFile: jest.fn() },
         },
-        // Mocks de repositorios para pruebas unitarias
-        {
-          provide: 'PaqueteRepository',
-          useValue: {
-            createQueryBuilder: jest.fn(),
-            count: jest.fn(),
-          },
-        },
-        {
-          provide: 'UsuarioRepository',
-          useValue: {
-            createQueryBuilder: jest.fn(),
-            count: jest.fn(),
-          },
-        },
-        {
-          provide: 'MayoristasRepository',
-          useValue: {
-            createQueryBuilder: jest.fn(),
-            count: jest.fn(),
-          },
-        },
-        {
-          provide: 'ImagenRepository',
-          useValue: {
-            createQueryBuilder: jest.fn(),
-            count: jest.fn(),
-            delete: jest.fn(),
-          },
-        },
+        { provide: getRepositoryToken(Paquete), useValue: repositorioMock() },
+        { provide: getRepositoryToken(Usuario), useValue: repositorioMock() },
+        { provide: getRepositoryToken(Mayoristas), useValue: repositorioMock() },
+        { provide: getRepositoryToken(Imagen), useValue: repositorioMock() },
       ],
     }).compile();
 
@@ -74,33 +85,61 @@ describe('CleanupService', () => {
   });
 
   afterEach(async () => {
-    await module.close();
+    // `onModuleInit` arranca un cron real: hay que pararlo o Jest se queda con
+    // un timer activo y el worker no termina.
+    for (const [, job] of schedulerRegistry.addCronJob.mock.calls) {
+      job.stop();
+    }
+
+    await module?.close();
   });
 
-  it('should be defined', () => {
+  it('se instancia', () => {
     expect(service).toBeDefined();
   });
 
-  it('should have cleanup configuration', () => {
-    expect(service).toHaveProperty('config');
-    // Verificar que tiene la configuración por defecto
+  it('toma la configuración del namespace "cleanup"', () => {
+    expect(service).toHaveProperty('config', configuracionLimpieza);
   });
 
-  // Agregar más pruebas según necesidades
+  describe('onModuleInit', () => {
+    it('programa el cron con la hora configurada, no con una fija', () => {
+      service.onModuleInit();
+
+      expect(schedulerRegistry.addCronJob).toHaveBeenCalledTimes(1);
+
+      const [nombre, job] = schedulerRegistry.addCronJob.mock.calls[0];
+      expect(nombre).toBe('limpieza-automatica');
+
+      // La regresión que esto cubre: antes el decorador era `@Cron('0 2 * * *')`
+      // y cualquier CLEANUP_HOUR distinto de 2 desactivaba la limpieza entera.
+      expect(String(job.cronTime.source)).toBe('30 4 * * *');
+    });
+  });
+
+  describe('runAutomaticCleanup', () => {
+    it('descarta una segunda ejecución mientras hay otra en curso', async () => {
+      let liberar: () => void = () => {};
+      const enCurso = new Promise<void>((resolve) => {
+        liberar = resolve;
+      });
+
+      const spy = jest
+        .spyOn(service, 'hardDeleteExpiredRecords')
+        .mockImplementation(() => enCurso);
+
+      const primera = service.runAutomaticCleanup();
+      const segunda = service.runAutomaticCleanup();
+
+      await segunda;
+      expect(spy).toHaveBeenCalledTimes(1);
+
+      liberar();
+      await primera;
+
+      // Terminada la primera, la guardia se libera.
+      await service.runAutomaticCleanup();
+      expect(spy).toHaveBeenCalledTimes(2);
+    });
+  });
 });
-
-/**
- * Ejemplos de uso manual
- */
-
-// Ejemplo 1: Verificar estadísticas
-// GET /admin/cleanup/stats
-
-// Ejemplo 2: Ejecutar limpieza manual
-// POST /admin/cleanup/run
-
-// Ejemplo 3: Solo eliminar registros expirados
-// POST /admin/cleanup/hard-delete
-
-// Ejemplo 4: Solo limpiar imágenes huérfanas
-// POST /admin/cleanup/cleanup-images

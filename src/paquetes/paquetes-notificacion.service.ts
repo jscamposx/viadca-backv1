@@ -3,20 +3,25 @@ import { EmailService } from '../usuarios/services/email.service';
 import { Usuario } from '../entities/usuario.entity';
 import { Paquete } from './entidades/paquete.entity';
 import { generarEmailAccesoPaquete } from './templates/paquete-acceso.template';
+import { ConfigService } from '@nestjs/config';
+import { AppConfig } from '../core/config';
 
 @Injectable()
 export class PaquetesNotificacionService {
   private readonly logger = new Logger(PaquetesNotificacionService.name);
 
-  constructor(private readonly emailService: EmailService) {}
+  constructor(
+    private readonly emailService: EmailService,
+    private readonly configService: ConfigService,
+  ) {}
 
   /**
    * Envía notificación de acceso a un usuario
    */
   async notificarAccesoUsuario(usuario: Usuario, paquete: Paquete): Promise<void> {
     try {
-      // Obtener la URL del frontend desde variables de entorno
-      const frontendUrl = process.env.FRONTEND_URL;
+      // Origen del frontend (el primero de FRONTEND_URL, que admite lista)
+      const frontendUrl = this.configService.get<AppConfig>('app')!.primaryOrigin;
       if (!frontendUrl) {
         throw new Error('❌ Variable de entorno FRONTEND_URL no configurada');
       }

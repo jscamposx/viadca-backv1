@@ -20,15 +20,15 @@ import {
   ForbiddenException,
   UnauthorizedException,
   BadRequestException,
+  Logger,
 } from '@nestjs/common';
 import { Request, Response } from 'express';
 import { PaquetesService } from './paquetes.service';
 import { CreatePaqueteDto } from './dto/create-paquete.dto';
 import { UpdatePaqueteDto } from './dto/update-paquete.dto';
 import { CreateImagenDto } from './dto/create-imagen.dto';
-import { PaginationDto } from './dto/pagination.dto';
+import { PaquetesQueryDto } from './dto/paquetes-query.dto';
 import { LargePayloadInterceptor } from '../utils/large-payload.interceptor';
-import { DebugBodyInterceptor } from '../utils/debug-body.interceptor';
 import { ExcelService } from '../excel/excel.service';
 import { PdfService } from '../pdf/pdf.service';
 import { OptionalAuthGuard } from '../usuarios/guards/optional-auth.guard';
@@ -39,13 +39,15 @@ import { CacheInterceptor, CacheKey, CacheTTL } from '@nestjs/cache-manager';
 
 @Controller('paquetes')
 export class PaquetesPublicController {
+  private readonly logger = new Logger(PaquetesPublicController.name);
+
   constructor(private readonly paquetesService: PaquetesService) {}
 
   // Listado público simplificado para tarjetas (sin autenticación)
   @Get('/listado')
   @UseInterceptors(CacheInterceptor)
   @CacheKey('paquetes:publico:simple')
-  @CacheTTL(300) // 5 minutos de caché
+  @CacheTTL(5 * 60 * 1000) // 5 minutos (el TTL va en milisegundos)
   @Throttle({ default: { limit: 100, ttl: 60_000 } })
   findAllPublicSimple() {
     return this.paquetesService.findAllPublicSimple();
@@ -62,15 +64,11 @@ export class PaquetesPublicController {
   @Throttle({ default: { limit: 100, ttl: 60_000 } })
   findAllForUser(@Req() req: any) {
     const user = req.user;
-    console.log('🔐 DEBUG /mis-paquetes - req.user completo:', user);
-    
+
     // El ID está en 'sub' (estándar JWT) o 'id'
     const userId = user.sub || user.id;
     const userRole = user.rol || user.role;
-    
-    console.log('🔐 DEBUG /mis-paquetes - userId extraído:', userId);
-    console.log('🔐 DEBUG /mis-paquetes - userRole:', userRole);
-    
+
     if (!userId) {
       throw new UnauthorizedException('Usuario no autenticado correctamente');
     }
@@ -83,32 +81,24 @@ export class PaquetesPublicController {
   @Throttle({ default: { limit: 30, ttl: 60_000 } })
   async findOneByCodigoUrl(@Param('codigoUrl') codigoUrl: string, @Req() req: any) {
     const user = req.user;
-    
-    console.log('🔍 DEBUG /:codigoUrl - req.user completo:', user);
-    console.log('🔍 DEBUG /:codigoUrl - codigoUrl:', codigoUrl);
-    
+
     // El ID está en 'sub' (estándar JWT) o 'id'
     const userId = user?.sub || user?.id;
     const userRole = user?.rol || user?.role;
-    
-    console.log('🔍 DEBUG /:codigoUrl - userId extraído:', userId);
-    console.log('🔍 DEBUG /:codigoUrl - userRole:', userRole);
-    
+
     // Verificar si el usuario puede acceder a este paquete
     const canAccess = await this.paquetesService.canUserAccessPaquete(
       codigoUrl,
       userId,
       userRole
     );
-    
-    console.log('🔍 DEBUG /:codigoUrl - canAccess:', canAccess);
-    
+
     if (!canAccess) {
-      console.log('❌ DEBUG /:codigoUrl - Acceso DENEGADO');
+      // Se registra el recurso, nunca la identidad ni el token del solicitante.
+      this.logger.warn(`Acceso denegado al paquete privado ${codigoUrl}`);
       throw new ForbiddenException('Este paquete es privado. Inicia sesión con una cuenta autorizada para verlo.');
     }
-    
-    console.log('✅ DEBUG /:codigoUrl - Acceso PERMITIDO, devolviendo paquete');
+
     return this.paquetesService.findOnePublicByCodigoUrl(codigoUrl);
   }
 }
@@ -116,6 +106,8 @@ export class PaquetesPublicController {
 @Controller('admin/paquetes')
 @Throttle({ default: { limit: 600, ttl: 60_000 } })
 export class PaquetesController {
+  private readonly logger = new Logger(PaquetesController.name);
+
   constructor(
     private readonly paquetesService: PaquetesService,
     private readonly excelService: ExcelService,
@@ -124,7 +116,7 @@ export class PaquetesController {
 
   @Get('stats/overview')
   @UseInterceptors(CacheInterceptor)
-  @CacheTTL(30)
+  @CacheTTL(30 * 1000) // 30 segundos
   getStats() {
     return this.paquetesService.getPaquetesStats();
   }
@@ -132,7 +124,7 @@ export class PaquetesController {
   @Post()
   @UseGuards(AdminGuard)
   @HttpCode(HttpStatus.CREATED)
-  @UseInterceptors(DebugBodyInterceptor, LargePayloadInterceptor)
+  @UseInterceptors(LargePayloadInterceptor)
   @SkipThrottle()
   async create(
     @Body(new ValidationPipe({
@@ -140,16 +132,13 @@ export class PaquetesController {
       whitelist: true,
       forbidNonWhitelisted: false,
       skipMissingProperties: false, // En creación NO saltamos campos requeridos
-      exceptionFactory: (errors) => {
-        console.error('❌ ERRORES DE VALIDACIÓN (CREATE):', JSON.stringify(errors, null, 2));
-        return new BadRequestException(errors);
-      }
+      // Se mantiene la forma de la respuesta de error que ya consume el frontend;
+      // lo que se quita es el volcado del payload a stdout.
+      exceptionFactory: (errors) => new BadRequestException(errors),
     })) createPaqueteDto: CreatePaqueteDto,
     @Req() req: Request,
   ) {
     req.setTimeout(600000);
-
-    console.log('✅ Payload recibido (CREATE - después de validación):', JSON.stringify(createPaqueteDto, null, 2));
 
     return this.paquetesService.create(createPaqueteDto);
   }
@@ -177,9 +166,8 @@ export class PaquetesController {
       whitelist: false, // No remover propiedades no decoradas
       forbidUnknownValues: false, // No rechazar valores desconocidos
     })) 
-    paginationDto: PaginationDto
+    paginationDto: PaquetesQueryDto
   ) {
-    console.log('📥 Query params recibidos:', paginationDto);
     return this.paquetesService.findAllPaginated(paginationDto);
   }
 
@@ -206,17 +194,11 @@ export class PaquetesController {
       whitelist: true,
       forbidNonWhitelisted: false, // No rechazar propiedades extra
       skipMissingProperties: true,  // Permitir campos opcionales
-      exceptionFactory: (errors) => {
-        // Log detallado de errores de validación
-        console.error('❌ ERRORES DE VALIDACIÓN:', JSON.stringify(errors, null, 2));
-        return new BadRequestException(errors);
-      }
+      exceptionFactory: (errors) => new BadRequestException(errors),
     })) updatePaqueteDto: UpdatePaqueteDto,
     @Req() req: Request,
   ) {
     req.setTimeout(600000);
-
-    console.log('✅ Payload recibido (después de validación):', JSON.stringify(updatePaqueteDto, null, 2));
 
     return this.paquetesService.update(id, updatePaqueteDto);
   }
@@ -307,7 +289,7 @@ export class PaquetesController {
 
       res.end(excelBuffer);
     } catch (error) {
-      console.error('Error generando Excel:', error);
+      this.logger.error(`Error generando Excel del paquete ${id}`, error?.stack);
 
       if (!res.headersSent) {
         res.status(500).json({
@@ -338,7 +320,7 @@ export class PaquetesController {
 
       res.end(pdfBuffer);
     } catch (error) {
-      console.error('Error generando PDF:', error);
+      this.logger.error(`Error generando PDF del paquete ${id}`, error?.stack);
 
       if (!res.headersSent) {
         res.status(500).json({

@@ -74,10 +74,10 @@ Backend central para gestión de una plataforma de viajes, incluyendo:
 ### 🛡️ Características transversales
 
 * DTOs con `class-validator` + `class-transformer`.
-* CORS avanzado, cookies HttpOnly, `trust proxy`.
+* CORS con whitelist de orígenes (`FRONTEND_URL`), cookies HttpOnly, `trust proxy`.
 * Rate limiting global y por endpoint.
-* Cache Manager con TTL configurable.
-* Compresión HTTP y límites elevados de payload.
+* Cache Manager con TTL configurable (en **milisegundos**).
+* Compresión HTTP y límite de payload de 2 MB.
 
 ---
 
@@ -136,6 +136,7 @@ COOKIE_DOMAIN=.tudominio.com
 ### 🗄️ Base de datos
 
 ```
+DB_TYPE=mysql
 DB_HOST=localhost
 DB_PORT=3306
 DB_USERNAME=usuario
@@ -158,8 +159,25 @@ DB_LOGGING=false
 
 ### 🔑 JWT
 
+Obligatoria. En producción debe tener al menos 32 caracteres; si falta o es
+demasiado corta, la aplicación falla al arrancar con un mensaje explícito.
+
 ```
-JWT_SECRET=super-secreto
+# openssl rand -base64 48
+JWT_SECRET=super-secreto-de-al-menos-32-caracteres
+```
+
+### 👤 Seed del administrador
+
+Lo usa `pnpm run seed:admin`. Es idempotente: si ya existe un administrador no
+modifica nada.
+
+```
+ADMIN_SEED_USER=admin
+ADMIN_SEED_EMAIL=admin@tudominio.com
+ADMIN_SEED_PASSWORD=minimo-12-caracteres
+# Opcional, por defecto "Administrador"
+ADMIN_SEED_NAME=Administrador Principal
 ```
 
 ### ☁️ Cloudinary
@@ -292,16 +310,34 @@ Configuración pública.
 ## 🔐 Seguridad y buenas prácticas
 
 * Cookies HttpOnly + fallback Bearer.
-* DTOs estrictos + whitelist + forbidNonWhitelisted.
-* CORS restringido.
-* Compresión y payload limitado.
-* `synchronize` desactivado: los cambios de esquema van por migraciones.
+* DTOs con `class-validator` y `whitelist: true` en el `ValidationPipe` global:
+  un query param o campo de body que el DTO no declara se descarta antes de
+  llegar al servicio. Cada listado declara sus filtros explícitamente
+  (`PaquetesQueryDto`, `MayoristasQueryDto`); el `[key: string]: any` que antes
+  aceptaba cualquier clave ya no existe.
+  `forbidNonWhitelisted` se mantiene en `false` a propósito: un parámetro de más
+  (un `_t=` rompe-caché, un `utm_*`) se ignora en vez de devolver `400`.
+* CORS restringido a los orígenes de `FRONTEND_URL` (admite varios separados por
+  comas). Un origen no listado se deniega.
+* Payload JSON limitado a 2 MB. Las imágenes viajan como URL, no en base64.
+* Filtros y ordenamientos dinámicos validados contra listas blancas de columnas:
+  un campo desconocido devuelve `400`, no se interpola en el SQL.
+* Descarga de imágenes remotas con validación anti-SSRF (HTTPS, whitelist de
+  dominios, bloqueo de IPs internas, timeout y tope de 10 MB).
+* `JWT_SECRET` obligatorio: sin él la aplicación no arranca. No hay clave por
+  defecto.
+* El administrador se crea con `pnpm run seed:admin` desde variables de entorno;
+  no hay credenciales fijas en el código.
+* `synchronize` desactivado. **Pendiente:** todavía no existen migraciones
+  versionadas; el esquema actual proviene de un `synchronize` anterior. La
+  infraestructura de migraciones es el bloque E del backlog de Fase 0.
 
 ---
 
 ## ⚡ Caché y Rate Limiting
 
-* Cache Manager global (TTL 300s).
+* Cache Manager global, una única instancia (TTL por defecto 5 min).
+  Ojo: en `@nestjs/cache-manager` v3 el TTL se expresa en **milisegundos**.
 * Rate limiting global (60 req/min, 20 req/10s).
 * Auth sensible limitado a 5 req/min.
 

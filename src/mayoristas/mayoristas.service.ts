@@ -1,11 +1,16 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  Injectable,
+  NotFoundException,
+  BadRequestException,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
 import { Mayoristas } from '../entities/mayoristas.entity';
 import { CreateMayoristaDto } from './dto/create-mayorista.dto';
 import { UpdateMayoristaDto } from './dto/update-mayorista.dto';
 import { SoftDeleteService } from '../common/services/soft-delete.service';
-import { PaginationDto, PaginatedResponse } from '../paquetes/dto/pagination.dto';
+import { PaginatedResponse } from '../paquetes/dto/pagination.dto';
+import { MayoristasQueryDto } from './dto/mayoristas-query.dto';
 
 @Injectable()
 export class MayoristasService extends SoftDeleteService<Mayoristas> {
@@ -128,7 +133,7 @@ export class MayoristasService extends SoftDeleteService<Mayoristas> {
   }
 
   async findAllPaginated(
-    paginationDto: PaginationDto,
+    paginationDto: MayoristasQueryDto,
   ): Promise<PaginatedResponse<Mayoristas>> {
     const { 
       page = 1, 
@@ -154,31 +159,46 @@ export class MayoristasService extends SoftDeleteService<Mayoristas> {
 
     // 🔥 APLICAR FILTROS DINÁMICOS
     const filtrosAplicables = Object.entries(filtrosDinamicos).filter(
-      ([key]) => !['page', 'limit', 'search', 'noPagination'].includes(key)
+      ([key]) =>
+        !['page', 'limit', 'search', 'noPagination', 'sortBy', 'sortOrder'].includes(
+          key,
+        ),
     );
 
-    filtrosAplicables.forEach(([key, value]) => {
+    filtrosAplicables.forEach(([key, value], indice) => {
       if (value === undefined || value === null || value === '') return;
 
+      // Lanza 400 si la clave no está en la lista blanca.
       const campoMapeado = this.mapearCampoFiltro(key);
-      
-      // Transformar string a boolean si es necesario
-      let valorTransformado = value;
+
+      // El nombre del placeholder se genera aquí, nunca viene de la entrada.
+      const param = `filtro_${indice}`;
+
+      // Ninguno de los tres filtros de mayoristas es booleano (nombre,
+      // tipoProducto y clave son texto), así que esta conversión no se dispara
+      // hoy. Se conserva por si se añade un filtro booleano más adelante.
+      let valorTransformado: string | number | boolean = value;
       if (value === 'true') valorTransformado = true;
       if (value === 'false') valorTransformado = false;
-      
+
       // Booleanos
       if (typeof valorTransformado === 'boolean') {
-        qb.andWhere(`${campoMapeado} = :${key}`, { [key]: valorTransformado });
+        qb.andWhere(`${campoMapeado} = :${param}`, {
+          [param]: valorTransformado,
+        });
       }
       // Filtros de texto con LIKE
       else if (key.includes('nombre') || key === 'tipoProducto' || key === 'clave') {
         const likeValue = `%${String(valorTransformado).toLowerCase()}%`;
-        qb.andWhere(`LOWER(${campoMapeado}) LIKE :${key}`, { [key]: likeValue });
+        qb.andWhere(`LOWER(${campoMapeado}) LIKE :${param}`, {
+          [param]: likeValue,
+        });
       }
       // Filtros exactos
       else {
-        qb.andWhere(`${campoMapeado} = :${key}`, { [key]: valorTransformado });
+        qb.andWhere(`${campoMapeado} = :${param}`, {
+          [param]: valorTransformado,
+        });
       }
     });
 
@@ -209,16 +229,25 @@ export class MayoristasService extends SoftDeleteService<Mayoristas> {
   }
 
   /**
-   * Mapea campos del frontend a columnas de la base de datos
+   * Lista blanca de filtros: nombre que usa el frontend -> columna real.
+   * Cualquier clave fuera de este mapa se rechaza con 400; antes se interpolaba
+   * como `m.${campo}` dentro del SQL.
    */
-  private mapearCampoFiltro(campo: string): string {
-    const mapeo: Record<string, string> = {
-      'nombre': 'm.nombre',
-      'tipoProducto': 'm.tipo_producto',
-      'clave': 'm.clave',
+  private static readonly FILTROS_PERMITIDOS: Readonly<Record<string, string>> =
+    {
+      nombre: 'm.nombre',
+      tipoProducto: 'm.tipo_producto',
+      clave: 'm.clave',
     };
 
-    return mapeo[campo] || `m.${campo}`;
+  private mapearCampoFiltro(campo: string): string {
+    const columna = MayoristasService.FILTROS_PERMITIDOS[campo];
+
+    if (!columna) {
+      throw new BadRequestException(`Filtro no permitido: ${campo}`);
+    }
+
+    return columna;
   }
 
   async getMayoristasStats() {
