@@ -681,9 +681,6 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
       const inicio = new Date(year_inicio, month_inicio - 1, day_inicio);
       const fin = new Date(year_fin, month_fin - 1, day_fin);
       
-      console.log('🔍 [UPDATE FECHAS] Recibido:', { fecha_inicio, fecha_fin });
-      console.log('🔍 [UPDATE FECHAS] Convertido (hora local):', { inicio, fin });
-      
       // Validar que la fecha de fin sea mayor que la de inicio
       if (fin <= inicio) {
         throw new BadRequestException(
@@ -695,12 +692,6 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
       paquete.duracion_dias = Math.ceil(diffTime / (1000 * 60 * 60 * 24)) + 1;
       paquete.fecha_inicio = inicio;
       paquete.fecha_fin = fin;
-      
-      console.log('🔍 [UPDATE FECHAS] Guardando en BD:', { 
-        fecha_inicio: paquete.fecha_inicio, 
-        fecha_fin: paquete.fecha_fin,
-        duracion_dias: paquete.duracion_dias 
-      });
     }
 
     if (mayoristasIds) {
@@ -777,7 +768,7 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
         this.notificacionService
           .notificarAccesoMultiplesUsuarios(nuevosUsuarios, paqueteActualizado)
           .catch(err =>
-            console.error('Error enviando notificaciones a nuevos usuarios:', err),
+            this.logger.error('Error enviando notificaciones a nuevos usuarios:', err),
           );
       }
     }
@@ -892,9 +883,9 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
           if (imagen.tipo === 'cloudinary' && imagen.cloudinary_public_id) {
             try {
               await this.cloudinaryService.deleteFile(imagen.cloudinary_public_id);
-              console.log(`🗑️ Imagen eliminada de Cloudinary: ${imagen.cloudinary_public_id}`);
+              this.logger.log(`🗑️ Imagen eliminada de Cloudinary: ${imagen.cloudinary_public_id}`);
             } catch (error) {
-              console.error(`❌ Error al eliminar imagen de Cloudinary:`, error);
+              this.logger.error(`❌ Error al eliminar imagen de Cloudinary:`, error?.stack);
             }
           }
         }
@@ -906,9 +897,9 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
           if (imagen.tipo === 'cloudinary' && imagen.cloudinary_public_id) {
             try {
               await this.cloudinaryService.deleteFile(imagen.cloudinary_public_id);
-              console.log(`🗑️ Imagen de hotel eliminada de Cloudinary: ${imagen.cloudinary_public_id}`);
+              this.logger.log(`🗑️ Imagen de hotel eliminada de Cloudinary: ${imagen.cloudinary_public_id}`);
             } catch (error) {
-              console.error(`❌ Error al eliminar imagen de hotel:`, error);
+              this.logger.error(`❌ Error al eliminar imagen de hotel:`, error?.stack);
             }
           }
         }
@@ -917,12 +908,12 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
       // 5. Eliminar el paquete permanentemente (cascade eliminará destinos, itinerarios, hotel, imagenes)
       await this.paqueteRepository.remove(paquete);
       
-      console.log(`✅ Paquete ${id} eliminado permanentemente`);
+      this.logger.log(`✅ Paquete ${id} eliminado permanentemente`);
       await this.invalidarCacheListadoPublico();
 
       return true;
     } catch (error) {
-      console.error(`❌ Error en hardDelete del paquete ${id}:`, error);
+      this.logger.error(`❌ Error en hardDelete del paquete ${id}:`, error?.stack);
       throw error;
     }
   }
@@ -939,14 +930,14 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
     if (imagen.tipo === 'cloudinary' && imagen.cloudinary_public_id) {
       try {
         await this.cloudinaryService.deleteFile(imagen.cloudinary_public_id);
-        console.log(
+        this.logger.log(
           `Imagen eliminada de Cloudinary: ${imagen.cloudinary_public_id}`,
         );
       } catch (error) {
-        console.error('Error al eliminar imagen de Cloudinary:', error);
+        this.logger.error('Error al eliminar imagen de Cloudinary:', error?.stack);
       }
     } else {
-      console.log(
+      this.logger.log(
         `Imagen tipo '${imagen.tipo}' no requiere eliminación de Cloudinary`,
       );
     }
@@ -1083,11 +1074,11 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
             await this.cloudinaryService.deleteFile(
               imagen.cloudinary_public_id,
             );
-            console.log(
+            this.logger.log(
               `Imagen eliminada de Cloudinary: ${imagen.cloudinary_public_id}`,
             );
           } catch (error) {
-            console.error('Error al eliminar imagen de Cloudinary:', error);
+            this.logger.error('Error al eliminar imagen de Cloudinary:', error?.stack);
           }
         }
       }
@@ -1219,7 +1210,7 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
         return Object.assign(new Imagen(), imageDto);
       }
     } catch (error) {
-      console.error('Error al procesar imagen:', error);
+      this.logger.error('Error al procesar imagen:', error?.stack);
       throw new Error(`Error al procesar imagen: ${error.message}`);
     }
   }
@@ -1503,7 +1494,7 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
           creadoEn: 'DESC',
         },
       });
-      console.log(`🔐 ADMIN - Devolviendo ${paquetes.length} paquetes privados`);
+      this.logger.debug(`Admin: ${paquetes.length} paquetes privados`);
     } else {
       // Usuario normal: SOLO privados donde está autorizado (excluye link-privado)
       const allPaquetes = await this.paqueteRepository.find({
@@ -1519,19 +1510,13 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
         },
       });
 
-      console.log(`🔍 DEBUG findAllForUser - Usuario: ${userId}, Total paquetes privados: ${allPaquetes.length}`);
-
       paquetes = allPaquetes.filter(p => {
-        const autorizado = p.usuariosAutorizados?.some(u => u.id === userId) || false;
-        console.log(`🔒 Paquete PRIVADO "${p.titulo}":`, {
-          usuariosAutorizados: p.usuariosAutorizados?.map(u => u.id) || [],
-          usuarioBuscado: userId,
-          autorizado
-        });
-        return autorizado;
+        return p.usuariosAutorizados?.some((u) => u.id === userId) || false;
       });
 
-      console.log(`📦 Total paquetes privados autorizados: ${paquetes.length}`);
+      this.logger.debug(
+        `${paquetes.length} de ${allPaquetes.length} paquetes privados autorizados`,
+      );
     }
 
     return paquetes.map((paquete) => {
@@ -1582,61 +1567,46 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
    * NO requiere verificación de email, solo login
    */
   async canUserAccessPaquete(codigoUrl: string, userId?: string, userRole?: string): Promise<boolean> {
-    console.log('🔐 DEBUG canUserAccessPaquete - codigoUrl:', codigoUrl);
-    console.log('🔐 DEBUG canUserAccessPaquete - userId:', userId);
-    console.log('🔐 DEBUG canUserAccessPaquete - userRole:', userRole);
     
     const paquete = await this.paqueteRepository.findOne({
       where: { codigoUrl, eliminadoEn: null } as any,
       relations: ['usuariosAutorizados'],
     });
 
-    console.log('🔐 DEBUG canUserAccessPaquete - paquete encontrado:', !!paquete);
     if (!paquete) {
-      console.log('❌ DEBUG canUserAccessPaquete - Paquete NO encontrado');
       return false;
     }
     
-    console.log('🔐 DEBUG canUserAccessPaquete - paquete.activo:', paquete.activo);
     if (!paquete.activo) {
-      console.log('❌ DEBUG canUserAccessPaquete - Paquete NO activo');
       return false;
     }
     
     const tipoAcceso = paquete.tipoAcceso || 'publico'; // Default por si no existe
-    console.log('🔐 DEBUG canUserAccessPaquete - tipoAcceso:', tipoAcceso);
     
     // Tipo 1: PÚBLICO - Todos pueden verlo (aparece en listados)
     if (tipoAcceso === 'publico') {
-      console.log('✅ DEBUG canUserAccessPaquete - Paquete PÚBLICO, acceso permitido');
       return true;
     }
     
     // Tipo 2: LINK-PRIVADO - Cualquiera con el link puede verlo (sin login)
     if (tipoAcceso === 'link-privado') {
-      console.log('✅ DEBUG canUserAccessPaquete - Paquete LINK-PRIVADO, acceso permitido sin login');
       return true;
     }
     
     // Tipo 3: PRIVADO - Solo usuarios autorizados
-    console.log('🔒 DEBUG canUserAccessPaquete - Paquete PRIVADO, requiere autorización');
     
     // Si es privado y no hay usuario logueado, no puede acceder
     if (!userId) {
-      console.log('❌ DEBUG canUserAccessPaquete - No hay userId, acceso denegado');
       return false;
     }
     
     // Admin puede ver todos los privados
     if (userRole === 'admin') {
-      console.log('✅ DEBUG canUserAccessPaquete - Usuario es ADMIN, acceso permitido');
       return true;
     }
     
-    console.log('🔐 DEBUG canUserAccessPaquete - usuariosAutorizados IDs:', paquete.usuariosAutorizados?.map(u => u.id));
     // Verificar si el usuario está en la lista de autorizados
     const isAuthorized = paquete.usuariosAutorizados?.some(u => u.id === userId) || false;
-    console.log(`${isAuthorized ? '✅' : '❌'} DEBUG canUserAccessPaquete - Usuario ${isAuthorized ? 'AUTORIZADO' : 'NO autorizado'}`);
     
     return isAuthorized;
   }
