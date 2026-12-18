@@ -7,6 +7,10 @@
 
 Este documento presenta un **diagnóstico técnico basado en evidencia directa del repositorio** y una **propuesta detallada de arquitectura objetivo (Modular Monolith + Clean Architecture / Hexagonal)** con ejemplos concretos, justificación de cada mejora y un roadmap de migración incremental sin detener el negocio.
 
+> [!NOTE]
+> **Estado a 18 de diciembre de 2026 — la Fase 0 está terminada.**
+> El diagnóstico (secciones 1 y 2) describe el punto de partida y se conserva como registro histórico; la columna «Hoy» de la sección 1 dice qué cambió. La propuesta (secciones 3 a 5) sigue siendo **propuesta, no estado actual**: salvo `src/core/` y `src/database/`, la estructura de carpetas no se ha tocado. El plan vigente es la [sección 6](#6-plan-de-migración-incremental-roadmap-por-fases), reescrita con lo aprendido al ejecutar la Fase 0.
+
 ---
 
 ## 📑 Tabla de contenido
@@ -28,7 +32,7 @@ Este documento presenta un **diagnóstico técnico basado en evidencia directa d
    - [4.1 Estructura y modularidad](#41-estructura-y-modularidad)
    - [4.2 Clean Architecture y diseño de dominio](#42-clean-architecture-y-diseño-de-dominio)
    - [4.3 Descomposición de God Classes](#43-descomposición-de-god-classes)
-   - [4.4 Escalabilidad y resiliencia](#44-escalabilidad-y-resiliencia)
+   - [4.4 Escalabilidad y resiliencia](#44-escalabilidad-y-resiliencia-optimizado-para-costo-0-y-bajo-cpuram)
    - [4.5 Base de datos y configuración](#45-base-de-datos-y-configuración)
    - [4.6 Seguridad y contratos API](#46-seguridad-y-contratos-api)
    - [4.7 Observabilidad, calidad de código y testing](#47-observabilidad-calidad-de-código-y-testing)
@@ -39,25 +43,35 @@ Este documento presenta un **diagnóstico técnico basado en evidencia directa d
    - [5.3 Renombramiento de componentes, archivos y símbolos](#53-renombramiento-de-componentes-archivos-y-símbolos)
    - [5.4 Nota de compatibilidad al renombrar (cero breaking changes)](#54-nota-de-compatibilidad-al-renombrar-cero-breaking-changes)
 6. [Plan de migración incremental (Roadmap por fases)](#6-plan-de-migración-incremental-roadmap-por-fases)
+   - [Fase 0 — Estabilización y seguridad ✅](#fase-0--estabilización-y-seguridad-)
+   - [Fase 1 — Reestructuración de la base de datos 🔜](#fase-1--reestructuración-de-la-base-de-datos-)
+   - [Fase 2 — Fundaciones y fronteras](#fase-2--fundaciones-y-fronteras)
+   - [Fase 3 — Módulos piloto](#fase-3--módulos-piloto)
+   - [Fase 4 — Descomposición del core](#fase-4--descomposición-del-core)
+   - [Fase 5 — Concurrencia y recursos](#fase-5--concurrencia-y-recursos)
 7. [Herramientas y librerías recomendadas](#7-herramientas-y-librerías-recomendadas)
 
 ---
 
 ## 1. Métricas del estado actual
 
-| Indicador | Valor observado en el repo | Lectura arquitectónica |
-| --- | --- | --- |
-| Archivos fuente en `src/` | 83 archivos `.ts` (~10,411 líneas totales) | Concentración extrema de lógica en pocos archivos |
-| Archivo más grande | `src/excel/templates/paquete-excel.template.ts` (**1,766 líneas**) | Mezcla datos, lógica de diseño, estilos y streaming |
-| Servicio principal | `src/paquetes/paquetes.service.ts` (**1,558 líneas**, **10 dependencias**, ~25 métodos) | *God Class* con múltiples responsabilidades |
-| Otros archivos sobredimensionados | `usuarios.service.ts` (539), `email.service.ts` (449), `request-queue.service.ts` (416), `paquetes.controller.ts` (351), `mayoristas.service.ts` (329), `cleanup.service.ts` (297), `pdf.service.ts` (267), `app.module.ts` (238) | Falta de descomposición en casos de uso y adaptadores |
-| Entidades compartidas vs. locales | 8 entidades en `src/entities/` + 1 en `src/paquetes/entidades/` | Sin límites de agregado ni propiedad clara |
-| Acceso directo a repositorios ajenos | `PaquetesModule` (7), `CleanupModule` (4), `UsuariosModule` (2), `MayoristasModule` (2), `PdfModule` (1 ajeno) | Ruptura de encapsulación entre módulos |
-| Instancias de `CacheModule.register` | **6** (`AppModule` + 5 módulos de dominio/admin) | Cachés fragmentadas e inconsistentes |
-| Llamadas a `console.*` en `src/` | **70** ocurrencias (incluyendo `req.user` y payloads) | Sin logging estructurado ni redacción de PII |
-| Accesos directos a `process.env` | **8** archivos distintos fuera de un módulo de config | Configuración dispersa y sin validación unificada |
-| Archivos de test | 2 en `test/` (`cleanup.service.spec.ts` y `app.e2e-spec.ts`), 0 en `src/` | `pnpm test` ni siquiera descubre `test/cleanup.service.spec.ts` |
-| Migraciones de base de datos | 0 archivos (`migrations/` y `data-source.ts` inexistentes) | Riesgo operativo al evolucionar el esquema |
+Medidas sobre el repositorio, no estimadas. La columna «Hoy» corresponde al
+estado tras la Fase 0.
+
+| Indicador | Al auditar | Hoy | Lectura |
+| --- | --- | --- | --- |
+| Archivos fuente en `src/` | 83 `.ts` (~10,411 líneas) | **92 `.ts` (12,133 líneas)** | Creció: la Fase 0 añadió config, seguridad y herramientas de BD. La descomposición aún no ha empezado. |
+| Archivo más grande | `paquete-excel.template.ts` (1,766) | **1,767** (sin tocar) | Sigue mezclando datos, diseño, estilos y streaming. |
+| Servicio principal | `paquetes.service.ts` (1,558, 10 dependencias) | **1,601** | *God Class* intacta. Creció con las listas blancas y la invalidación de caché: **la Fase 0 la empeoró en tamaño a cambio de cerrar agujeros**. Es el objetivo de la Fase 3. |
+| Otros sobredimensionados | `usuarios.service.ts` (539), `email.service.ts` (449), `request-queue.service.ts` (416), `paquetes.controller.ts` (351), `mayoristas.service.ts` (329), `cleanup.service.ts` (297) | 504 · 451 · 416 · 333 · 358 · 340 | Prácticamente igual. No era el objetivo de la Fase 0. |
+| `app.module.ts` | 238 | **122** | Casi a la mitad: la config salió a `core/config` y la lista de entidades a `autoLoadEntities`. |
+| Entidades compartidas vs. locales | 8 en `src/entities/` + 1 en `paquetes/entidades/` | Igual | Sin límites de agregado. |
+| Acceso directo a repositorios ajenos | `PaquetesModule` (7), `CleanupModule` (4), `UsuariosModule` (2), `MayoristasModule` (2), `PdfModule` (1) | Igual | Encapsulación entre módulos aún rota. |
+| Instancias de `CacheModule.register` | **6** | **1** | Una sola caché global, TTL en milisegundos. |
+| Llamadas a `console.*` en `src/` | **70** | **0** en código de aplicación (20 en scripts de terminal, donde son la interfaz) | Incluía volcados de payload y trazas de autorización con `userId`. |
+| Accesos a `process.env` | **8** archivos | **1** (`app.module.ts`, para `envFilePath`: se necesita antes de que exista la config) | Centralizado y validado con zod. |
+| Archivos de test | 2 en `test/`, 0 en `src/`; jest no descubría ninguno | **4 suites, 72 pruebas** | El spec que no se ejecutaba resultó estar roto. |
+| Migraciones de base de datos | 0; `data-source.ts` inexistente | DataSource, scripts y sondeos listos; **0 migraciones escritas** | La reestructuración es la Fase 1. |
 
 ---
 
@@ -907,7 +921,12 @@ A continuación se detalla el **mapa completo de renombramiento** sobre la estru
 
 Renombrar carpetas, clases y DTOs en el backend **no debe romper ni la base de datos MySQL ni los clientes frontend actuales**:
 
-1. **Base de datos intacta:** Las entidades ORM mantienen sus nombres reales de tabla y columna en MySQL mediante `@Entity('paquetes')`, `@Entity('mayoristas')`, `@Column({ name: 'precio_total' })` o `SnakeNamingStrategy`. Cambiar `Mayoristas` → `WholesalerOrmEntity` en TypeScript no requiere alterar tablas en producción.
+1. **Base de datos intacta — con una excepción importante.** Renombrar la *clase* (`Mayoristas` → `WholesalerOrmEntity`) no altera ninguna tabla, siempre que `@Entity('mayoristas')` y los `@Column({ name: '...' })` explícitos se conserven. Eso sí es gratis.
+
+   > [!WARNING]
+   > **`SnakeNamingStrategy` no pertenece a esta lista.** La redacción original lo ofrecía como una alternativa equivalente a poner `name:` en cada columna, y no lo es: estas entidades **no** llevan `name:` en las columnas en camelCase, así que activar la estrategia cambia la columna que la aplicación consulta — `codigoUrl` pasa a buscarse como `codigo_url`. Contra el esquema actual, eso rompe todas las consultas a `paquetes` y `hoteles`.
+   >
+   > Por eso la reestructuración del esquema es su propia fase, con migración escrita a mano y ventana de mantenimiento: ver [Fase 1](#fase-1--reestructuración-de-la-base-de-datos-). «Cero *breaking changes*» vale para los renombrados de TypeScript, no para la convención de nombres en la base de datos.
 2. **Rutas HTTP compatibles:** Los controladores nuevos conservan temporalmente los prefijos existentes (`@Controller('paquetes')`, `@Controller('usuarios')`, `@Controller('mayoristas')`) mientras se introduce `/api/v1/...`.
 3. **Ejecución segura en Git:** Realizar los renombramientos por módulo (uno por PR) usando `git mv` en un commit separado de la refactorización de lógica, para conservar el `git blame` e historial de cada archivo.
 
@@ -915,15 +934,185 @@ Renombrar carpetas, clases y DTOs en el backend **no debe romper ni la base de d
 
 ## 6. Plan de migración incremental (Roadmap por fases)
 
-No se recomienda reescribir todo desde cero (*Big Bang*). La migración debe hacerse con el patrón **Strangler Fig** manteniendo los endpoints actuales operativos:
+No se reescribe nada desde cero. Cada fase deja la aplicación desplegable y el
+contrato de la API intacto, salvo donde se diga lo contrario de forma explícita.
 
-| Fase | Objetivo | Acciones principales | Criterio de éxito |
-| --- | --- | --- | --- |
-| **Fase 0 — Estabilización y Seguridad (Quick Wins)** | Cerrar brechas críticas sin cambiar arquitectura | Corregir CORS, `ValidationPipe`, límite de payload (`200mb` → `2mb`), `JWT_SECRET` obligatorio, whitelist en `mapearCampoFiltro`, validación anti-SSRF en `axios.get`, corregir `ttl` de caché (ms), quitar `ScheduleModule.forRoot()` duplicado, corregir config de Jest y limpiar `package.json` / código muerto (`optional-auth.middleware.ts`). | `pnpm test` ejecuta tests reales; endpoints pasan checklist básico de seguridad; `README.md` refleja variables reales (`DB_TYPE`). |
-| **Fase 1 — Fundaciones y Fronteras** | Preparar el esqueleto limpio | Crear `src/core/` (config validada con `zod`, `database`, `logger` con Pino, `ExceptionFilter`, `health`), `src/shared/` (puertos `StoragePort`, `MailerPort`, `PaginationResult`), `src/database/data-source.ts` + primera migración baseline + seed de admin, `tsconfig.json` `paths` + `eslint-plugin-boundaries`. | Cero `process.env` dispersos; cero `console.log` en archivos nuevos; fronteras validadas por linter en CI. |
-| **Fase 2 — Módulos simples primero (Piloto)** | Validar el patrón Clean Architecture con bajo riesgo | Migrar `contacto`, `mayoristas` y `cloudinary` a `modules/{contact,wholesalers,media}/{domain,application,infrastructure,presentation}` + `index.ts`. Extraer `auth` (JWT + guards) de `usuarios`. | Ningún módulo importa `UsuariosModule` solo por los guards; `contact` expone `ContactInfoPort` sin acoplar BD a otros módulos. |
-| **Fase 3 — Descomposición del Core (`usuarios`, `paquetes`, `documents`)** | Eliminar las God Classes y romper el import circular | Separar `users` de `auth`; descomponer `paquetes.service.ts` en casos de uso + `TravelPackage` domain entity + repositorio TypeORM; dividir `paquete-excel.template.ts` en builders; desacoplar `PdfService` de `Repository<Paquete>`. | Archivos < 250–300 líneas; 0 imports circulares en entidades; > 70% de cobertura en `domain/` y `application/`. |
-| **Fase 4 — Optimización para bajos recursos y resiliencia (costo \$0)** | Proteger CPU/RAM mínimos sin servicios extra | Reemplazar `QueueInterceptor` global y `RequestQueueService` por limitador ligero (`p-limit`) en tareas pesadas y eventos en proceso (más cola opcional en MySQL 8 con `SKIP LOCKED`); consolidar caché única en memoria acotada + `Cache-Control`; cron de `maintenance` configurable con guardia `isRunning` / `GET_LOCK`. | Picos de exportaciones/imágenes no bloquean rutas ligeras (`login`/consultas), consumo de RAM acotado y cron sin solapamientos en una instancia mínima. |
+### Estado de las fases
+
+| Fase | Qué resuelve | Estado |
+| --- | --- | --- |
+| **0 — Estabilización y seguridad** | Cerrar brechas sin tocar arquitectura | ✅ **Terminada** |
+| **1 — Reestructuración de la base de datos** | Esquema coherente, migraciones, datos conservados | 🔜 Siguiente; bloqueada por un dump de producción |
+| **2 — Fundaciones y fronteras** | `shared/`, logger, health, `paths`, linter de fronteras | ⏸ Tras la Fase 1 |
+| **3 — Módulos piloto** | Validar Clean Architecture con riesgo bajo | ⏸ |
+| **4 — Descomposición del core** | Desmontar las God Classes | ⏸ |
+| **5 — Concurrencia y recursos** | Proteger CPU/RAM sin servicios extra | ⏸ |
+
+---
+
+### Fase 0 — Estabilización y seguridad ✅
+
+Cerró las brechas de seguridad y configuración sin mover una sola carpeta. El
+detalle, bloque por bloque, está en [`BACKLOG_FASE0.md`](BACKLOG_FASE0.md).
+
+Resultado: `JWT_SECRET` obligatorio sin fallback, CORS con whitelist, payload
+acotado, defensa anti-SSRF en las descargas remotas, listas blancas de columnas
+para filtros y ordenamientos, `whitelist: true` en el `ValidationPipe`,
+configuración validada con zod al arrancar, una sola caché, el cron de limpieza
+arreglado, cero `console.*` en código de aplicación y 72 pruebas donde antes no
+se ejecutaba ninguna.
+
+**Tres lecciones que cambian el resto del plan:**
+
+1. **Las métricas de tamaño empeoraron, no mejoraron.** `paquetes.service.ts`
+   pasó de 1,558 a 1,601 líneas. Cerrar agujeros en una God Class la engorda;
+   solo la Fase 4 la reduce. Conviene no confundir «más seguro» con «mejor
+   estructurado».
+2. **Un test que nunca se ejecutó no es una red de seguridad.** Al arreglar la
+   configuración de jest, el único spec existente resultó estar roto. Toda fase
+   posterior necesita pruebas *antes* de mover código, no después.
+3. **La documentación mentía en cuatro puntos verificables** (CORS, payload,
+   TTL de caché, `whitelist`). Cada fase termina corrigiendo lo que afirma el
+   README, o vuelve a pasar.
+
+---
+
+### Fase 1 — Reestructuración de la base de datos 🔜
+
+**Se adelanta al resto a propósito.** En el plan original esto era un detalle
+dentro de «Fundaciones»; es su propia fase porque es la única irreversible y la
+única que puede destruir datos de producción.
+
+| | |
+| --- | --- |
+| **Objetivo** | Esquema en `snake_case`, tipos correctos, índices, migraciones versionadas — **conservando los datos de producción**. |
+| **Riesgo** | Alto: pérdida de datos irreversible si se ejecuta mal. |
+| **Ventana** | Requiere parar la aplicación. No hay despliegue progresivo posible. |
+
+**Por qué no hay despliegue progresivo.** Activar `SnakeNamingStrategy` hace que
+la aplicación consulte `codigo_url` donde la base de datos todavía tiene
+`codigoUrl`. El esquema y el código tienen que cambiar en el mismo despliegue:
+cualquiera de los dos por separado rompe todas las consultas a `paquetes` y
+`hoteles`.
+
+**Por qué las migraciones van a mano.** `typeorm migration:generate` **no
+detecta renombrados**: para `codigoUrl → codigo_url` emite `DROP COLUMN` +
+`ADD COLUMN`, que vacía la columna. Con datos en producción eso es pérdida
+irreversible. Los renombrados usan `RENAME COLUMN`.
+
+**Ya está listo y comiteado:**
+
+- `src/database/data-source.ts` — DataSource para la CLI, con el mismo parseo de TLS que la app.
+- `src/database/probes/pre-restructure-probe.ts` — nueve sondeos de solo lectura. Detecta las columnas en camelCase leyendo `information_schema` en vez de fiarse de un inventario a mano, y **imprime los nombres reales de las claves foráneas**, que TypeORM genera con hash y no se pueden adivinar.
+- `src/database/drafts/restructure.draft.ts` — la migración escrita a mano, fuera del glob de migraciones para que `migration:run` no la toque.
+- `src/database/drafts/entities-snake-case.patch` — los nueve archivos de código que acompañan a la migración. Verificado: typecheck, build y las 72 pruebas pasan con el parche aplicado.
+
+**Bloqueada por dos cosas que no dependen del código:**
+
+1. Un dump de producción restaurado en un espejo local, para correr los sondeos.
+2. La decisión sobre `queue_task_history` (ver Fase 5): si el `QueueInterceptor`
+   se retira, esa tabla sobra y no tiene sentido migrarle 14 columnas.
+
+**Orden de ejecución:** restaurar espejo → `pnpm run db:probe` → completar el
+borrador con los nombres reales de las FKs → baseline → aplicar el parche →
+ensayar en el espejo (`run`, recuentos, `revert`, `run`) → backup → ventana de
+mantenimiento.
+
+**Criterio de éxito:** los recuentos por tabla coinciden antes y después; el
+`revert` restaura el esquema anterior; ninguna consulta de la aplicación falla
+contra el esquema nuevo.
+
+> **Lo que el `down()` no recupera:** `queue_task_history.usuarioId` estaba
+> declarada `int` mientras `usuarios.id` es un uuid, así que nunca contuvo nada
+> utilizable. El `up` la descarta y la recrea como `char(36)`; el `revert` la
+> deja en `NULL`. Es la única asimetría, y es deliberada.
+
+---
+
+### Fase 2 — Fundaciones y fronteras
+
+Lo que quedó de la «Fase 1» original una vez que `core/config` y
+`core/database` se adelantaron a la Fase 0.
+
+| Acción | Detalle |
+| --- | --- |
+| `src/shared/` | Puertos `StoragePort`, `MailerPort`, `CachePort`, `PaginationResult`. Hoy los servicios dependen de Cloudinary y Nodemailer directamente. |
+| Logging estructurado | `nestjs-pino` con `correlationId` y redacción de campos sensibles. La Fase 0 dejó `Logger` de Nest, que es correcto pero no estructurado. |
+| Health checks | `@nestjs/terminus`: `/health/live` y `/health/ready`. |
+| `tsconfig` `paths` | Hoy no hay ninguno: todos los imports son relativos, y `src/mayoristas/dto/` importa de `src/paquetes/dto/`. |
+| Linter de fronteras | `eslint-plugin-boundaries` en CI. **Sin esto, las fases 3 y 4 se deshacen solas** en cuanto alguien añada un import cómodo. |
+
+**Criterio de éxito:** el linter falla en CI ante un import que cruce una
+frontera; cero dependencias directas a Cloudinary o Nodemailer fuera de
+`infrastructure/`.
+
+---
+
+### Fase 3 — Módulos piloto
+
+Validar el patrón con los módulos de menor riesgo antes de tocar el core:
+`contacto`, `mayoristas` y `cloudinary` → `modules/{contact,wholesalers,media}/`
+con sus cuatro capas.
+
+Y extraer `auth` (JWT + guards) de `usuarios`, que es la causa de que otros
+módulos importen `UsuariosModule` **solo** para usar los guards.
+
+**Criterio de éxito:** ningún módulo importa `UsuariosModule` por los guards; el
+contrato HTTP no cambia (mismas rutas, mismo JSON).
+
+---
+
+### Fase 4 — Descomposición del core
+
+La fase cara: `paquetes` (1,601 líneas), `usuarios`, la plantilla de Excel
+(1,767) y el PDF.
+
+| Acción | Detalle |
+| --- | --- |
+| Separar `users` de `auth` | Rompe el import circular. |
+| Descomponer `paquetes.service.ts` | Casos de uso + entidad de dominio `TravelPackage` + repositorio TypeORM. |
+| Dividir `paquete-excel.template.ts` | Builders por sección. |
+| Desacoplar `PdfService` | Hoy inyecta `Repository<Paquete>` directamente. |
+
+**Requisito previo, no negociable:** cobertura de pruebas sobre el
+comportamiento actual *antes* de mover nada. Lección 2 de la Fase 0.
+
+**Criterio de éxito:** archivos por debajo de 250–300 líneas; cero imports
+circulares; más del 70 % de cobertura en `domain/` y `application/`.
+
+---
+
+### Fase 5 — Concurrencia y recursos
+
+| Acción | Detalle |
+| --- | --- |
+| Retirar el `QueueInterceptor` global | Hoy encola **todas** las peticiones, incluidas las ligeras. Sustituirlo por `p-limit` en las tareas pesadas (exportaciones, imágenes). |
+| Decidir sobre `queue_task_history` | Si el interceptor se retira, la tabla sobra. **Esta decisión bloquea la Fase 1**, así que hay que tomarla antes, aunque la ejecución sea aquí. |
+| `Cache-Control` | La caché en memoria ya está unificada; falta la capa HTTP. |
+| Acotar listados grandes | `limit` no tiene tope y `noPagination=true` devuelve la tabla entera. Limitar solo uno no protege de nada: es una sola decisión. |
+
+**Criterio de éxito:** un pico de exportaciones no bloquea `login` ni las
+consultas de lectura; el cron no se solapa (ya resuelto en la Fase 0 con un
+guard, pendiente `GET_LOCK` si llega a haber más de una instancia).
+
+---
+
+### Dependencias entre fases
+
+```
+Fase 0 ✅
+   │
+   ├──► Fase 1 (BD) ──┐        ◄── necesita: dump de producción
+   │                  │        ◄── necesita: decisión de queue_task_history (Fase 5)
+   │                  ▼
+   └──► Fase 2 ──► Fase 3 ──► Fase 4
+                                 ▲
+                      Fase 5 ────┘  (independiente; adelantable)
+```
+
+La Fase 2 no depende de la Fase 1: se puede empezar en paralelo mientras llega
+el dump. Lo que **no** debe hacerse en paralelo es tocar entidades en la Fase 2,
+porque el parche de la Fase 1 dejaría de aplicar.
 
 ---
 
@@ -931,15 +1120,15 @@ No se recomienda reescribir todo desde cero (*Big Bang*). La migración debe hac
 
 | Necesidad | Recomendación | Compatibilidad / Notas |
 | --- | --- | --- |
-| Validación de configuración | `zod` (o `joi`) | Validación tipada en `ConfigModule.forRoot({ validate })` |
+| Validación de configuración | `zod` | **Hecho en la Fase 0:** `ConfigModule.forRoot({ validate })` con fallo rápido que lista todo lo que falta. |
 | Logging estructurado | `nestjs-pino` + `pino-http` | Logs JSON rápidos, bajo overhead en CPU/RAM, `correlationId` y redacción de campos sensibles |
-| Control de concurrencia ligero | `p-limit` *(o semáforo nativo en TS)* | Costo \$0, sin servicios externos; limita tareas pesadas para proteger CPU mínimo |
-| Caché unificada en memoria | `@nestjs/cache-manager` + `cache-manager` | Ya instalados; usar una única instancia global con `max` acotado y TTL en ms |
+| Control de concurrencia ligero | `p-limit` *(o semáforo nativo en TS)* | Fase 5. Costo \$0, sin servicios externos; limita tareas pesadas para proteger CPU mínimo. |
+| Caché unificada en memoria | `@nestjs/cache-manager` + `cache-manager` | **Hecho en la Fase 0:** una sola instancia global, TTL en milisegundos. Ojo: `max` **no es una opción válida** en `cache-manager` v7 (comprobado en los tipos instalados); acotar el tamaño exige configurar el store Keyv. |
 | Eventos internos | `@nestjs/event-emitter` | Desacopla notificaciones y efectos secundarios entre módulos en el mismo proceso |
 | Health checks | `@nestjs/terminus` | Endpoints `/health/live` y `/health/ready` (MySQL, heap y disco) |
 | Documentación API | `@nestjs/swagger` | Contratos OpenAPI vivos desde DTOs y controladores |
 | Gobierno de arquitectura | `eslint-plugin-boundaries` y `dependency-cruiser` | Impide en CI violaciones a Clean Architecture y dependencias circulares |
-| Convención de BD | `typeorm-naming-strategies` (`SnakeNamingStrategy`) | Mantiene columnas snake_case en MySQL sin ensuciar entidades |
+| Convención de BD | `typeorm-naming-strategies` (`SnakeNamingStrategy`) | Instalado y configurado **en un parche sin aplicar** (Fase 1). Activarlo sin haber migrado el esquema rompe todas las consultas a `paquetes` y `hoteles`. |
 | Compilación rápida *(opcional)* | `@swc/cli` + `@swc/core` | Ya instalados; mover a `devDependencies` y activar en `nest-cli.json` (vigilar RAM de `typeCheck`) |
 
 > Gracias al uso de `CachePort` y `TaskQueuePort`, el sistema funciona hoy con **cero costo adicional en infraestructura** (Node.js + MySQL 8), pero deja abierta la puerta para conectar adaptadores externos en el futuro sin modificar el dominio ni los casos de uso.
