@@ -5,12 +5,10 @@ import { Paquete } from '../paquetes/entidades/paquete.entity';
 import { Usuario } from '../entities/usuario.entity';
 import { Mayoristas } from '../entities/mayoristas.entity';
 import { Imagen } from '../entities/imagen.entity';
-import { CloudinaryModule } from '../cloudinary/cloudinary.module';
 
 @Module({
   imports: [
     TypeOrmModule.forFeature([Paquete, Usuario, Mayoristas, Imagen]),
-    CloudinaryModule,
   ],
   providers: [CleanupService],
   exports: [CleanupService],

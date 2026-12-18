@@ -8,7 +8,7 @@ import { Paquete } from '../../paquetes/entidades/paquete.entity';
 import { Usuario } from '../../entities/usuario.entity';
 import { Mayoristas } from '../../entities/mayoristas.entity';
 import { Imagen } from '../../entities/imagen.entity';
-import { CloudinaryService } from '../../cloudinary/cloudinary.service';
+import { StoragePort } from '@shared/ports/storage.port';
 import { CleanupConfig } from '../../core/config';
 
 const CRON_LIMPIEZA = 'limpieza-automatica';
@@ -34,7 +34,7 @@ export class CleanupService implements OnModuleInit {
     private mayoristaRepository: Repository<Mayoristas>,
     @InjectRepository(Imagen)
     private imagenRepository: Repository<Imagen>,
-    private cloudinaryService: CloudinaryService,
+    private storage: StoragePort,
     private readonly configService: ConfigService,
     private readonly schedulerRegistry: SchedulerRegistry,
   ) {
@@ -189,7 +189,7 @@ export class CleanupService implements OnModuleInit {
 
       for (const imagen of potentialOrphanImages) {
         try {
-          await this.cloudinaryService.deleteFile(imagen.cloudinary_public_id);
+          await this.storage.eliminar(imagen.cloudinary_public_id);
 
           await this.imagenRepository.delete(imagen.id);
 

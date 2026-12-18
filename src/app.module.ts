@@ -2,6 +2,10 @@ import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { TypeOrmModule, TypeOrmModuleOptions } from '@nestjs/typeorm';
 import { CacheModule } from '@nestjs/cache-manager';
+import { LoggerModule } from 'nestjs-pino';
+import { construirConfigLogger } from './core/logger/logger.config';
+import { InfrastructureModule } from './infrastructure/infrastructure.module';
+import { HealthModule } from './core/health/health.module';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
 import { ThrottlerModule, ThrottlerGuard } from '@nestjs/throttler';
@@ -28,6 +32,15 @@ import { PdfModule } from './pdf/pdf.module';
 
 @Module({
   imports: [
+    // Logging estructurado. Va el primero para que los módulos que arrancan
+    // después ya puedan registrar con el logger definitivo.
+    LoggerModule.forRoot(
+      construirConfigLogger(process.env.NODE_ENV === 'production'),
+    ),
+    // Enlaza los puertos de `shared/` con sus adaptadores. Global: va primero
+    // para que cualquier módulo pueda inyectar StoragePort/MailerPort/CachePort.
+    InfrastructureModule,
+    HealthModule,
     ConfigModule.forRoot({
       isGlobal: true,
       envFilePath: [

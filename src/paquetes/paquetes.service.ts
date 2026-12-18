@@ -18,7 +18,7 @@ import { PaqueteListDto } from './dto/paquete-list.dto';
 import { UpdateHotelDto } from './dto/update-hotel.dto';
 import { PaginatedResponse } from './dto/pagination.dto';
 import { PaquetesQueryDto } from './dto/paquetes-query.dto';
-import { CloudinaryService } from '../cloudinary/cloudinary.service';
+import { StoragePort } from '@shared/ports/storage.port';
 import { SoftDeleteService } from '../common/services/soft-delete.service';
 import { PaquetePublicListDto } from './dto/paquete-public-list.dto';
 import { Usuario } from '../entities/usuario.entity';
@@ -44,7 +44,7 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
     private readonly destinoRepository: Repository<Destino>,
     @InjectRepository(Usuario)
     private readonly usuarioRepository: Repository<Usuario>,
-    private readonly cloudinaryService: CloudinaryService,
+    private readonly storage: StoragePort,
     private readonly notificacionService: PaquetesNotificacionService,
     private readonly dataSource: DataSource,
     @Inject(CACHE_MANAGER) private readonly cache: Cache,
@@ -797,7 +797,7 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
         for (const imagen of paquete.imagenes) {
           if (imagen.tipo === 'cloudinary' && imagen.cloudinary_public_id) {
             try {
-              await this.cloudinaryService.deleteFile(imagen.cloudinary_public_id);
+              await this.storage.eliminar(imagen.cloudinary_public_id);
               this.logger.log(`✅ Imagen eliminada de Cloudinary: ${imagen.cloudinary_public_id}`);
             } catch (error) {
               this.logger.error(
@@ -820,7 +820,7 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
         for (const imagen of paquete.hotel.imagenes) {
           if (imagen.tipo === 'cloudinary' && imagen.cloudinary_public_id) {
             try {
-              await this.cloudinaryService.deleteFile(imagen.cloudinary_public_id);
+              await this.storage.eliminar(imagen.cloudinary_public_id);
               this.logger.log(`✅ Imagen de hotel eliminada de Cloudinary: ${imagen.cloudinary_public_id}`);
             } catch (error) {
               this.logger.error(
@@ -882,7 +882,7 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
         for (const imagen of paquete.imagenes) {
           if (imagen.tipo === 'cloudinary' && imagen.cloudinary_public_id) {
             try {
-              await this.cloudinaryService.deleteFile(imagen.cloudinary_public_id);
+              await this.storage.eliminar(imagen.cloudinary_public_id);
               this.logger.log(`🗑️ Imagen eliminada de Cloudinary: ${imagen.cloudinary_public_id}`);
             } catch (error) {
               this.logger.error(`❌ Error al eliminar imagen de Cloudinary:`, error?.stack);
@@ -896,7 +896,7 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
         for (const imagen of paquete.hotel.imagenes) {
           if (imagen.tipo === 'cloudinary' && imagen.cloudinary_public_id) {
             try {
-              await this.cloudinaryService.deleteFile(imagen.cloudinary_public_id);
+              await this.storage.eliminar(imagen.cloudinary_public_id);
               this.logger.log(`🗑️ Imagen de hotel eliminada de Cloudinary: ${imagen.cloudinary_public_id}`);
             } catch (error) {
               this.logger.error(`❌ Error al eliminar imagen de hotel:`, error?.stack);
@@ -929,7 +929,7 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
 
     if (imagen.tipo === 'cloudinary' && imagen.cloudinary_public_id) {
       try {
-        await this.cloudinaryService.deleteFile(imagen.cloudinary_public_id);
+        await this.storage.eliminar(imagen.cloudinary_public_id);
         this.logger.log(
           `Imagen eliminada de Cloudinary: ${imagen.cloudinary_public_id}`,
         );
@@ -1071,7 +1071,7 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
       for (const imagen of imagenesAEliminar) {
         if (imagen.tipo === 'cloudinary' && imagen.cloudinary_public_id) {
           try {
-            await this.cloudinaryService.deleteFile(
+            await this.storage.eliminar(
               imagen.cloudinary_public_id,
             );
             this.logger.log(
@@ -1174,17 +1174,16 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
         const mime = contentType || imageDto.mime_type || 'image/jpeg';
         const nombre = imageDto.nombre || 'google-places.jpg';
 
-        const file: Express.Multer.File = {
-          fieldname: 'file',
-          originalname: nombre,
-          encoding: '7bit',
-          mimetype: mime,
-          buffer: buffer,
-          size: buffer.length,
-        } as Express.Multer.File;
-
-        const cloudinaryResult = await this.cloudinaryService.uploadFile(
-          file,
+        // Antes aquí se fabricaba un `Express.Multer.File` falso solo para
+        // poder llamar a Cloudinary, en un servicio que no tiene nada que ver
+        // con HTTP. El puerto describe el archivo por lo que es.
+        const cloudinaryResult = await this.storage.subir(
+          {
+            contenido: buffer,
+            nombreOriginal: nombre,
+            mimeType: mime,
+            tamanoBytes: buffer.length,
+          },
           folder,
         );
 
@@ -1192,7 +1191,7 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
           ...imageDto,
           tipo: 'cloudinary',
           contenido: cloudinaryResult.url,
-          cloudinary_public_id: cloudinaryResult.public_id,
+          cloudinary_public_id: cloudinaryResult.publicId,
           cloudinary_url: cloudinaryResult.url,
           mime_type: mime,
           nombre,

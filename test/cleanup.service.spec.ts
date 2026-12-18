@@ -3,7 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { SchedulerRegistry } from '@nestjs/schedule';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { CleanupService } from '../src/common/services/cleanup.service';
-import { CloudinaryService } from '../src/cloudinary/cloudinary.service';
+import { StoragePort } from '../src/shared/ports/storage.port';
 import { Paquete } from '../src/paquetes/entidades/paquete.entity';
 import { Usuario } from '../src/entities/usuario.entity';
 import { Mayoristas } from '../src/entities/mayoristas.entity';
@@ -71,8 +71,10 @@ describe('CleanupService', () => {
         },
         { provide: SchedulerRegistry, useValue: schedulerRegistry },
         {
-          provide: CloudinaryService,
-          useValue: { deleteFile: jest.fn() },
+          // El servicio depende del puerto, no de Cloudinary: el mock ya no
+          // tiene que imitar la forma de un proveedor concreto.
+          provide: StoragePort,
+          useValue: { eliminar: jest.fn() },
         },
         { provide: getRepositoryToken(Paquete), useValue: repositorioMock() },
         { provide: getRepositoryToken(Usuario), useValue: repositorioMock() },

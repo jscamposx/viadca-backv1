@@ -13,7 +13,6 @@ import { Itinerario } from '../entities/itinerario.entity';
 import { Mayoristas } from '../entities/mayoristas.entity';
 import { Hotel } from '../entities/hotel.entity';
 import { Usuario } from '../entities/usuario.entity';
-import { CloudinaryModule } from '../cloudinary/cloudinary.module';
 import { ExcelModule } from '../excel/excel.module';
 import { PdfModule } from '../pdf/pdf.module';
 import { UsuariosModule } from '../usuarios/usuarios.module';
@@ -29,7 +28,6 @@ import { UsuariosModule } from '../usuarios/usuarios.module';
       Hotel,
       Usuario,
     ]),
-    CloudinaryModule,
     ExcelModule,
     PdfModule,
     UsuariosModule,
