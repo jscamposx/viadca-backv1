@@ -8,16 +8,14 @@ import { ThrottlerModule, ThrottlerGuard } from '@nestjs/throttler';
 import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { QueueInterceptor } from './common/interceptors/queue.interceptor';
 import { QueueModule } from './common/queue.module';
+import { ScheduleModule } from '@nestjs/schedule';
+import { validarEnv } from './core/config/env.validation';
+import {
+  configuracionesRegistradas,
+  registrarEnvValidado,
+  DatabaseConfig,
+} from './core/config';
 
-import { Usuario } from './entities/usuario.entity';
-import { Paquete } from './paquetes/entidades/paquete.entity';
-import { Itinerario } from './entities/itinerario.entity';
-import { Hotel } from './entities/hotel.entity';
-import { Destino } from './entities/destino.entity';
-import { Imagen } from './entities/imagen.entity';
-import { Mayoristas } from './entities/mayoristas.entity';
-import { Contacto } from './entities/contacto.entity';
-import { QueueTaskHistory } from './entities/queue-task-history.entity';
 
 import { PaquetesModule } from './paquetes/paquetes.module';
 import { MayoristasModule } from './mayoristas/mayoristas.module';
@@ -37,12 +35,31 @@ import { PdfModule } from './pdf/pdf.module';
         '.env.local',
         '.env',
       ],
+      // Fail-fast: si falta o está mal una variable obligatoria, la app no
+      // arranca y el error dice cuál. El resultado se memoiza y lo reutilizan
+      // los namespaces de `core/config`.
+      validate: (config) => registrarEnvValidado(validarEnv(config)),
+      load: configuracionesRegistradas,
     }),
 
+    // Un único registro: antes estaba duplicado en CleanupModule y QueueModule.
+    ScheduleModule.forRoot(),
+
+    // Única instancia de caché del proyecto. Antes había seis registros
+    // (este y cinco locales), que creaban cachés aisladas por módulo: limpiar
+    // una no invalidaba las demás.
     CacheModule.register({
       isGlobal: true,
-      ttl: 300, // 5 minutos por defecto
-      max: 1000, // máximo 1000 items en caché
+      // En @nestjs/cache-manager v3 el TTL va en MILISEGUNDOS. El valor
+      // anterior era `ttl: 300` con el comentario "5 minutos": en realidad
+      // caducaba a los 0,3 s, así que la caché no cacheaba nada.
+      ttl: 5 * 60 * 1000,
+      // Nota: `max` NO existe en cache-manager v7 (el tipo lo acepta porque
+      // CacheOptions incluye `Record<string, any>`, y luego se descarta). Para
+      // acotar entradas habría que pasar un store Keyv con `lruSize`. Aquí no
+      // hace falta: todas las claves son fijas (`paquetes:publico:simple`,
+      // `contacto`, `admin:cleanup:stats` y las rutas de stats), así que el
+      // número de entradas está acotado por diseño.
     }),
 
     ThrottlerModule.forRoot([
@@ -60,162 +77,29 @@ import { PdfModule } from './pdf/pdf.module';
       imports: [ConfigModule],
       inject: [ConfigService],
       useFactory: (configService: ConfigService): TypeOrmModuleOptions => {
-        const isProd = configService.get<string>('NODE_ENV') === 'production';
+        // Todas las variables ya vienen validadas y tipadas desde
+        // `core/config`: aquí no se vuelve a leer `process.env` ni se repiten
+        // las comprobaciones de obligatoriedad.
+        const db = configService.get<DatabaseConfig>('database')!;
 
-        // Sincronización desactivada de momento: el esquema se gestiona con migraciones.
-        // Para reactivarla temporalmente en desarrollo, cambiar a:
-        // const synchronize = !isProd && configService.get<string>('DB_SYNCHRONIZE') === 'true';
-        const synchronize = false;
-        const logging = configService.get<string>('DB_LOGGING') === 'true';
-
-        console.log(`🔧 TypeORM: synchronize=${synchronize} (desactivado)`);
-
-        const type = configService.get<string>('DB_TYPE') as any;
-        if (!type) {
-          throw new Error('❌ DB_TYPE no está configurado en variables de entorno');
-        }
-
-        // Helper para enmascarar password
-        const mask = (val?: string | null) => {
-          if (!val) return undefined;
-          if (val.length <= 4) return '****';
-          return `${val.substring(0, 2)}***${val.substring(val.length - 2)}`;
+        return {
+          type: db.type as 'mysql',
+          host: db.host,
+          port: db.port,
+          username: db.username,
+          password: db.password,
+          database: db.database,
+          // Las entidades las aportan los módulos con
+          // `TypeOrmModule.forFeature`, en lugar de mantener a mano una lista
+          // que se desincroniza al añadir una entidad nueva.
+          autoLoadEntities: true,
+          // El esquema se gestiona con migraciones: ver `src/database/`.
+          synchronize: false,
+          migrationsRun: false,
+          logging: db.logging,
+          ssl: db.ssl,
+          extra: db.ssl ? { ssl: db.ssl } : undefined,
         };
-
-        // Cuenta los delimitadores PEM. Un bundle puede traer varios certificados,
-        // así que cada "-----BEGIN ... CERTIFICATE-----" debe tener su "-----END ...-----".
-        const countPemMarkers = (pem: string, marker: 'BEGIN' | 'END') =>
-          (pem.match(new RegExp(`-----${marker} [A-Z ]*CERTIFICATE-----`, 'g')) ?? [])
-            .length;
-
-        // El certificado CA viaja dentro de la variable DB_SSL_CA (no se lee de disco).
-        // Acepta: PEM multilínea, PEM en una sola línea con \n escapados, o el PEM en base64.
-        const parseSslCa = (value?: string): string | undefined => {
-          const raw = value?.trim();
-          if (!raw) return undefined;
-
-          const pem = raw.includes('-----BEGIN')
-            ? raw.replace(/\\n/g, '\n')
-            : Buffer.from(raw, 'base64').toString('utf8');
-
-          const begins = countPemMarkers(pem, 'BEGIN');
-          const ends = countPemMarkers(pem, 'END');
-
-          if (begins === 0 && ends === 0) {
-            throw new Error(
-              '❌ DB_SSL_CA no contiene un certificado PEM (ni texto PEM ni PEM en base64). Pega el contenido completo del archivo .pem.',
-            );
-          }
-
-          // Pegado incompleto: falta el cierre o el encabezado de algún bloque.
-          if (begins !== ends) {
-            throw new Error(
-              `❌ DB_SSL_CA está incompleto: ${begins} línea(s) "-----BEGIN CERTIFICATE-----" y ${ends} "-----END CERTIFICATE-----". Copia el .pem completo, incluidas ambas líneas de cada certificado.`,
-            );
-          }
-
-          // El cierre debe ir después de la apertura.
-          if (pem.lastIndexOf('-----END') < pem.indexOf('-----BEGIN')) {
-            throw new Error(
-              '❌ DB_SSL_CA tiene los delimitadores PEM en orden inválido: "-----END CERTIFICATE-----" aparece antes de "-----BEGIN CERTIFICATE-----".',
-            );
-          }
-
-          return pem;
-        };
-
-        const sslCa = parseSslCa(configService.get<string>('DB_SSL_CA'));
-        // Basta con subir el CA para que TLS quede activo; DB_SSL=true sigue funcionando.
-        const sslEnabled =
-          configService.get<string>('DB_SSL') === 'true' || Boolean(sslCa);
-        const rejectUnauthorizedEnv = configService.get<string>(
-          'DB_SSL_REJECT_UNAUTHORIZED',
-        );
-        const rejectUnauthorized =
-          rejectUnauthorizedEnv !== undefined && rejectUnauthorizedEnv !== ''
-            ? rejectUnauthorizedEnv === 'true'
-            : Boolean(sslCa);
-        const sslOptions = sslEnabled
-          ? {
-            ...(sslCa ? { ca: sslCa } : {}),
-            rejectUnauthorized,
-          }
-          : undefined;
-
-        const rawDbEnvLog = {
-          NODE_ENV: configService.get<string>('NODE_ENV'),
-          DB_TYPE: configService.get<string>('DB_TYPE'),
-          DB_HOST: configService.get<string>('DB_HOST'),
-          DB_PORT: configService.get<string>('DB_PORT'),
-          DB_USERNAME: configService.get<string>('DB_USERNAME'),
-          DB_PASSWORD: mask(configService.get<string>('DB_PASSWORD')),
-          DB_DATABASE: configService.get<string>('DB_DATABASE'),
-          DB_SSL: configService.get<string>('DB_SSL'),
-          DB_SSL_CA: sslCa
-            ? `presente (${countPemMarkers(sslCa, 'BEGIN')} cert(s), ${sslCa.length} chars)`
-            : undefined,
-          DB_SSL_REJECT_UNAUTHORIZED: rejectUnauthorized,
-          DB_LOGGING: configService.get<string>('DB_LOGGING'),
-        };
-
-        console.log('🧪 Variables de entorno (DB) detectadas:', rawDbEnvLog);
-
-        // Validar variables de entorno críticas
-        const dbHost = configService.get<string>('DB_HOST');
-        const dbPort = configService.get<string>('DB_PORT');
-        const dbUsername = configService.get<string>('DB_USERNAME');
-        const dbPassword = configService.get<string>('DB_PASSWORD') ?? ''; // Permitir vacío en desarrollo
-        const dbDatabase = configService.get<string>('DB_DATABASE');
-
-        // Validar campos obligatorios
-        if (!dbHost || !dbPort || !dbUsername || !dbDatabase) {
-          throw new Error('❌ Variables de entorno de base de datos incompletas. Verifica DB_HOST, DB_PORT, DB_USERNAME, DB_DATABASE');
-        }
-
-        // En producción, DB_PASSWORD no puede estar vacía
-        if (isProd && dbPassword.trim() === '') {
-          throw new Error('❌ DB_PASSWORD es requerida en producción y no puede estar vacía');
-        }
-
-        const baseConfig: TypeOrmModuleOptions = {
-          type,
-          host: dbHost,
-          port: parseInt(dbPort, 10),
-          username: dbUsername,
-          password: dbPassword,
-          database: dbDatabase,
-          entities: [
-            Usuario,
-            Paquete,
-            Itinerario,
-            Hotel,
-            Destino,
-            Imagen,
-            Mayoristas,
-            Contacto,
-            QueueTaskHistory,
-          ],
-          synchronize,
-          logging,
-          ssl: sslOptions,
-          extra: sslOptions ? { ssl: sslOptions } : undefined,
-        };
-
-        console.log('🔌 DB Config:', {
-          type: baseConfig.type,
-          host: baseConfig.host,
-          port: baseConfig.port,
-          database: baseConfig.database,
-          username: baseConfig.username,
-          synchronize: baseConfig.synchronize,
-          logging: baseConfig.logging,
-          ssl: sslEnabled,
-          sslCa: Boolean(sslCa),
-          rejectUnauthorized: sslEnabled ? rejectUnauthorized : undefined,
-          NODE_ENV: process.env.NODE_ENV,
-        });
-
-        return baseConfig;
       },
     }),
     PaquetesModule,

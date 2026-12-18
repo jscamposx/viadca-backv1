@@ -1,5 +1,4 @@
 import { Module } from '@nestjs/common';
-import { CacheModule } from '@nestjs/cache-manager';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { UsuariosController } from './usuarios.controller';
 import { UsuariosService } from './usuarios.service';
@@ -13,7 +12,6 @@ import { OptionalAuthGuard } from './guards/optional-auth.guard';
 @Module({
   imports: [
     TypeOrmModule.forFeature([Usuario, Contacto]),
-    CacheModule.register({ ttl: 60, max: 1000 }),
   ],
   controllers: [UsuariosController],
   providers: [UsuariosService, EmailService, AuthGuard, AdminGuard, OptionalAuthGuard],

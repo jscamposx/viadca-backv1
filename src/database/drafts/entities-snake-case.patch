@@ -1,0 +1,177 @@
+--- a/src/app.module.ts
++++ b/src/app.module.ts
+@@ -9,6 +9,7 @@
+ import { QueueInterceptor } from './common/interceptors/queue.interceptor';
+ import { QueueModule } from './common/queue.module';
+ import { ScheduleModule } from '@nestjs/schedule';
++import { SnakeNamingStrategy } from 'typeorm-naming-strategies';
+ import { validarEnv } from './core/config/env.validation';
+ import {
+   configuracionesRegistradas,
+@@ -92,6 +93,11 @@
+           // Las entidades las aportan los módulos con
+           // `TypeOrmModule.forFeature`, en lugar de mantener a mano una lista
+           // que se desincroniza al añadir una entidad nueva.
++          // Las columnas en MySQL son snake_case; las propiedades TS siguen en
++          // su idioma actual, así que el JSON de la API no cambia.
++          // Las columnas con `name:` explícito (creado_en, actualizado_en,
++          // eliminado_en) y los @JoinColumn/@JoinTable ya nombrados no se tocan.
++          namingStrategy: new SnakeNamingStrategy(),
+           autoLoadEntities: true,
+           // El esquema se gestiona con migraciones: ver `src/database/`.
+           synchronize: false,
+--- a/src/database/data-source.ts
++++ b/src/database/data-source.ts
+@@ -18,6 +18,7 @@
+ import 'reflect-metadata';
+ import * as dotenv from 'dotenv';
+ import { DataSource } from 'typeorm';
++import { SnakeNamingStrategy } from 'typeorm-naming-strategies';
+ import { buildSslOptions } from './db-ssl.util';
+ 
+ import { Usuario } from '../entities/usuario.entity';
+@@ -69,6 +70,10 @@
+   ],
+   migrations: [__dirname + '/migrations/*{.ts,.js}'],
+ 
++  // Debe coincidir EXACTAMENTE con la de AppModule: si difieren, las
++  // migraciones generadas no se corresponden con lo que consulta la app.
++  namingStrategy: new SnakeNamingStrategy(),
++
+   // Nunca: el esquema se cambia con migraciones revisadas a mano.
+   synchronize: false,
+   migrationsRun: false,
+--- a/src/entities/imagen.entity.ts
++++ b/src/entities/imagen.entity.ts
+@@ -14,7 +14,9 @@
+   @PrimaryGeneratedColumn('uuid')
+   id: string;
+ 
+-  @Column({ nullable: true })
++  // `@Column()` sin `type` hacía que TypeORM la creara como varchar(255)
++  // para una FK que apunta a un uuid.
++  @Column({ type: 'uuid', nullable: true })
+   paquete_id: string;
+ 
+   @Column({ type: 'uuid', nullable: true })
+--- a/src/entities/destino.entity.ts
++++ b/src/entities/destino.entity.ts
+@@ -12,7 +12,7 @@
+   @PrimaryGeneratedColumn('uuid')
+   id: string;
+ 
+-  @Column()
++  @Column({ type: 'uuid' })
+   paquete_id: string;
+ 
+   // Nuevo formato solicitado: ciudad, estado, pais
+--- a/src/entities/itinerario.entity.ts
++++ b/src/entities/itinerario.entity.ts
+@@ -8,12 +8,12 @@
+ import { Paquete } from '../paquetes/entidades/paquete.entity';
+ import { Exclude } from 'class-transformer';
+ 
+-@Entity('itinerario')
++@Entity('itinerarios')
+ export class Itinerario {
+   @PrimaryGeneratedColumn('uuid')
+   id: string;
+ 
+-  @Column()
++  @Column({ type: 'uuid' })
+   paquete_id: string;
+ 
+   @Column({ type: 'int', unsigned: true })
+--- a/src/entities/queue-task-history.entity.ts
++++ b/src/entities/queue-task-history.entity.ts
+@@ -21,8 +21,10 @@
+   status: TaskStatus;
+ 
+   // Información del usuario
+-  @Column({ type: 'int', nullable: true })
+-  usuarioId: number;
++  // `usuarios.id` es uuid: declararla `int` significaba que nunca pudo
++  // referenciar a un usuario real.
++  @Column({ type: 'char', length: 36, nullable: true })
++  usuarioId: string | null;
+ 
+   @Column({ type: 'varchar', length: 100, nullable: true })
+   usuarioNombre: string;
+--- a/src/paquetes/entidades/paquete.entity.ts
++++ b/src/paquetes/entidades/paquete.entity.ts
+@@ -67,7 +67,7 @@
+   @Column({ type: 'int', unsigned: true, nullable: true })
+   personas: number | null;
+ 
+-  @Column({ type: 'varchar', length: 3, default: 'MXN' })
++  @Column({ type: 'enum', enum: ['MXN', 'USD'], default: 'MXN' })
+   moneda: 'MXN' | 'USD';
+ 
+   @Column({ type: 'longtext', nullable: true })
+@@ -88,7 +88,12 @@
+    * - 'privado': Solo visible para usuarios autorizados (requiere login)
+    * - 'link-privado': Accesible solo mediante URL directa (no aparece en listados)
+    */
+-  @Column({ type: 'varchar', default: 'publico' })
++  // Antes `varchar` sin `length`, es decir varchar(255) para tres valores.
++  @Column({
++    type: 'enum',
++    enum: ['publico', 'privado', 'link-privado'],
++    default: 'publico',
++  })
+   tipoAcceso: 'publico' | 'privado' | 'link-privado';
+ 
+   @OneToMany(() => Itinerario, (itinerario) => itinerario.paquete, {
+--- a/src/common/services/request-queue.service.ts
++++ b/src/common/services/request-queue.service.ts
+@@ -4,7 +4,13 @@
+ import { QueueTaskHistory, TaskStatus } from '../../entities/queue-task-history.entity';
+ 
+ export interface TaskMetadata {
+-  userId?: number;
++  /**
++   * Identificador del usuario: `usuarios.id` es un uuid.
++   * Antes estaba tipado `number` y la columna era `int`, así que
++   * `queue.interceptor.ts` guardaba un uuid en un entero: la columna no
++   * contenía nada utilizable.
++   */
++  userId?: string | null;
+   userName?: string;
+   userRole?: string;
+   method?: string;
+@@ -258,7 +264,7 @@
+   // Métodos para consultar historial
+   async getTaskHistory(filters: {
+     status?: TaskStatus;
+-    usuarioId?: number;
++    usuarioId?: string;
+     startDate?: Date;
+     endDate?: Date;
+     endpoint?: string;
+@@ -305,7 +311,7 @@
+   async getTaskStats(filters: {
+     startDate?: Date;
+     endDate?: Date;
+-    usuarioId?: number;
++    usuarioId?: string;
+   }): Promise<any> {
+     const where: FindOptionsWhere<QueueTaskHistory> = {};
+ 
+--- a/src/common/dto/queue-task.dto.ts
++++ b/src/common/dto/queue-task.dto.ts
+@@ -10,7 +10,7 @@
+   @IsOptional()
+   @IsInt()
+   @Type(() => Number)
+-  usuarioId?: number;
++  usuarioId?: string;
+ 
+   @IsOptional()
+   @IsDateString()
+@@ -52,5 +52,5 @@
+   @IsOptional()
+   @IsInt()
+   @Type(() => Number)
+-  usuarioId?: number;
++  usuarioId?: string;
+ }

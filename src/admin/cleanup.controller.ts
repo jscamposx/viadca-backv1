@@ -21,7 +21,7 @@ export class CleanupController {
   @UseGuards(AdminGuard)
   @UseInterceptors(CacheInterceptor)
   @CacheKey('admin:cleanup:stats')
-  @CacheTTL(30)
+  @CacheTTL(30 * 1000) // 30 segundos
   async getCleanupStats() {
     return await this.cleanupService.getCleanupStats();
   }

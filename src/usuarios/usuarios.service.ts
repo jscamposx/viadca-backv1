@@ -5,13 +5,13 @@ import {
   BadRequestException,
   UnauthorizedException,
   Logger,
-  OnModuleInit,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, Not, IsNull } from 'typeorm';
 import * as bcrypt from 'bcrypt';
 import * as jwt from 'jsonwebtoken';
-import * as crypto from 'crypto';
+import * as crypto from 'node:crypto';
 import { Usuario, UsuarioRol } from '../entities/usuario.entity';
 import { SoftDeleteService } from '../common/services/soft-delete.service';
 import { EmailService } from './services/email.service';
@@ -25,6 +25,7 @@ import {
   VerifyEmailDto,
 } from './dto/auth.dto';
 import { PaginationDto, PaginatedResponse } from '../paquetes/dto/pagination.dto';
+import { AuthConfig } from '../core/config';
 
 export interface JwtPayload {
   sub: string;
@@ -35,60 +36,24 @@ export interface JwtPayload {
 }
 
 @Injectable()
-export class UsuariosService
-  extends SoftDeleteService<Usuario>
-  implements OnModuleInit
-{
+export class UsuariosService extends SoftDeleteService<Usuario> {
   private readonly logger = new Logger(UsuariosService.name);
-  private readonly JWT_SECRET =
-    process.env.JWT_SECRET || 'viadca-secret-key-change-in-production';
+  private readonly JWT_SECRET: string;
   private readonly SALT_ROUNDS = 12;
 
   constructor(
     @InjectRepository(Usuario)
     protected repository: Repository<Usuario>,
     private emailService: EmailService,
+    private readonly configService: ConfigService,
   ) {
     super(repository);
-  }
 
-  async onModuleInit() {
-    await this.createMainAdmin();
-  }
-
-  private async createMainAdmin(): Promise<void> {
-    try {
-      const adminExiste = await this.repository.findOne({
-        where: { rol: UsuarioRol.ADMIN },
-      });
-
-      if (!adminExiste) {
-        const hashedPassword = await bcrypt.hash(
-          'admin123456',
-          this.SALT_ROUNDS,
-        );
-
-        const mainAdmin = this.repository.create({
-          usuario: 'admin',
-          correo: 'admin@viadca.com',
-          contrasena: hashedPassword,
-          rol: UsuarioRol.ADMIN,
-          activo: true,
-          email_verificado: true,
-          nombre_completo: 'Administrador Principal',
-        });
-
-        await this.repository.save(mainAdmin);
-        this.logger.log(
-          'Usuario administrador principal creado: admin / admin123456',
-        );
-      }
-    } catch (error) {
-      this.logger.error(
-        'Error creando usuario administrador principal:',
-        error,
-      );
-    }
+    // El secreto llega ya validado desde `core/config` (obligatorio siempre, y
+    // de 32 caracteres como mínimo en producción). Antes había un fallback con
+    // una clave pública conocida, lo que permitía firmar tokens válidos a
+    // cualquiera que leyera el repositorio.
+    this.JWT_SECRET = this.configService.get<AuthConfig>('auth')!.jwtSecret;
   }
 
   async register(

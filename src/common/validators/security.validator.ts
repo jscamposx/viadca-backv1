@@ -4,6 +4,23 @@ import {
   ValidationArguments,
 } from 'class-validator';
 
+/**
+ * Higiene de texto de entrada. **No es protección contra inyección SQL**, pese
+ * al nombre: una expresión regular no puede garantizarlo. La protección real
+ * son las consultas parametrizadas y las listas blancas de columnas de
+ * `PaquetesService.FILTROS_PERMITIDOS` y `MayoristasService.FILTROS_PERMITIDOS`.
+ *
+ * Se conserva como defensa en profundidad frente a payloads con sintaxis de
+ * inyección o de script evidentes.
+ *
+ * Nota: antes bastaba con que el texto contuviera una palabra como SELECT,
+ * UNION, CREATE o ALTER para rechazarlo, lo que descartaba títulos legítimos de
+ * una agencia de viajes ("Union Square", "Tour Create Your Own"). Ahora se
+ * exige que la palabra clave venga acompañada de sintaxis de inyección real.
+ *
+ * El nombre se mantiene porque lo usan ~60 decoradores repartidos en 14 DTOs;
+ * renombrarlo es trabajo de la fase de refactorización.
+ */
 export function IsNoSQLInjection(validationOptions?: ValidationOptions) {
   return function (object: Object, propertyName: string) {
     registerDecorator({
@@ -19,7 +36,6 @@ export function IsNoSQLInjection(validationOptions?: ValidationOptions) {
             const url = new URL(value);
             if (url.protocol === 'http:' || url.protocol === 'https:') {
               const urlSqlPatterns = [
-                /(\b(SELECT|INSERT|UPDATE|DELETE|DROP|CREATE|ALTER|EXEC|UNION|SCRIPT)\b)/i,
                 /(;[\s]*\b(SELECT|INSERT|UPDATE|DELETE|DROP|CREATE|ALTER)\b)/i,
                 /(\-\-[\s]*\b(SELECT|INSERT|UPDATE|DELETE|DROP|CREATE|ALTER)\b)/i,
               ];
@@ -27,8 +43,9 @@ export function IsNoSQLInjection(validationOptions?: ValidationOptions) {
             }
           } catch (e) {}
 
+          // Cada patrón exige sintaxis de inyección (separador, comentario o
+          // comilla) junto a la palabra clave, no la palabra clave suelta.
           const dangerousPatterns = [
-            /(\b(SELECT|INSERT|UPDATE|DELETE|DROP|CREATE|ALTER|EXEC|UNION|SCRIPT)\b)/i,
             /(;|\|\||&&)[\s]*\b(SELECT|INSERT|UPDATE|DELETE|DROP|CREATE|ALTER)\b/i,
             /(\-\-|\/\*|\*\/)[\s]*\b(SELECT|INSERT|UPDATE|DELETE|DROP|CREATE|ALTER)\b/i,
             /(\'|\"|\`)[\s]*\b(SELECT|INSERT|UPDATE|DELETE|DROP|CREATE|ALTER)\b/i,
