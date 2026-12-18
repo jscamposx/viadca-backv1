@@ -341,3 +341,13 @@ Estaba fuera de alcance por depender de C1/C2. Con esos hechos, se desbloqueó.
 ### Queda pendiente (decisión, no trabajo)
 
 Acotar los listados grandes: hoy `limit` no tiene tope y `noPagination=true` devuelve la tabla entera. Poner tope solo a `limit` no protegería de nada mientras `noPagination` siga abierto, así que son una sola decisión.
+
+---
+
+## Decisiones pendientes del bloque E — resueltas (18 dic 2026)
+
+| Decisión | Resolución |
+| --- | --- |
+| **E8** — ¿sobrevive `queue_task_history`? | **No.** La migración la elimina. Consecuencia: retirar el `QueueInterceptor` global pasa a ser **requisito previo** de la migración, no trabajo posterior de la Fase 5. |
+| **E4** — ¿se renombra `contacto`? | **Sí**, a `configuracion_contacto`. Guarda una sola fila de configuración, no mensajes. |
+| **E6.1** — espejo de producción | **Aplazado.** La Fase 1 no se ejecuta por ahora; queda todo preparado. |

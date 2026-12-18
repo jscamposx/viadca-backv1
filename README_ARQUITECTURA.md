@@ -942,8 +942,8 @@ contrato de la API intacto, salvo donde se diga lo contrario de forma explícita
 | Fase | Qué resuelve | Estado |
 | --- | --- | --- |
 | **0 — Estabilización y seguridad** | Cerrar brechas sin tocar arquitectura | ✅ **Terminada** |
-| **1 — Reestructuración de la base de datos** | Esquema coherente, migraciones, datos conservados | 🔜 Siguiente; bloqueada por un dump de producción |
-| **2 — Fundaciones y fronteras** | `shared/`, logger, health, `paths`, linter de fronteras | ⏸ Tras la Fase 1 |
+| **1 — Reestructuración de la base de datos** | Esquema coherente, migraciones, datos conservados | ⏸ **Aplazada** por decisión; todo preparado |
+| **2 — Fundaciones y fronteras** | `shared/`, logger, health, `paths`, linter de fronteras | 🔄 **En curso** |
 | **3 — Módulos piloto** | Validar Clean Architecture con riesgo bajo | ⏸ |
 | **4 — Descomposición del core** | Desmontar las God Classes | ⏸ |
 | **5 — Concurrencia y recursos** | Proteger CPU/RAM sin servicios extra | ⏸ |
@@ -1007,11 +1007,22 @@ irreversible. Los renombrados usan `RENAME COLUMN`.
 - `src/database/drafts/restructure.draft.ts` — la migración escrita a mano, fuera del glob de migraciones para que `migration:run` no la toque.
 - `src/database/drafts/entities-snake-case.patch` — los nueve archivos de código que acompañan a la migración. Verificado: typecheck, build y las 72 pruebas pasan con el parche aplicado.
 
-**Bloqueada por dos cosas que no dependen del código:**
+**Decisiones tomadas (18 dic 2026):**
 
-1. Un dump de producción restaurado en un espejo local, para correr los sondeos.
-2. La decisión sobre `queue_task_history` (ver Fase 5): si el `QueueInterceptor`
-   se retira, esa tabla sobra y no tiene sentido migrarle 14 columnas.
+- **`queue_task_history` se elimina**, no se migra. Su histórico guardaba un uuid
+  en una columna `int`, así que no es interpretable.
+- **`contacto` → `configuracion_contacto`.** Guarda una sola fila de
+  configuración, no un listado de mensajes.
+- **La fase queda aplazada**: no hay espejo de producción montado, así que los
+  sondeos no se han ejecutado.
+
+> [!WARNING]
+> **Borrar `queue_task_history` cambia el orden de las fases.** Esa tabla la
+> escribe el `QueueInterceptor` global; eliminarla mientras el interceptor sigue
+> activo hace fallar la aplicación en la primera petición que intente registrar.
+> **Retirar el interceptor deja de ser trabajo de la Fase 5 y pasa a ser
+> requisito previo de esta migración.** Es la única dependencia que va en
+> sentido contrario al orden de las fases, y conviene no perderla de vista.
 
 **Orden de ejecución:** restaurar espejo → `pnpm run db:probe` → completar el
 borrador con los nombres reales de las FKs → baseline → aplicar el parche →
@@ -1086,8 +1097,7 @@ circulares; más del 70 % de cobertura en `domain/` y `application/`.
 
 | Acción | Detalle |
 | --- | --- |
-| Retirar el `QueueInterceptor` global | Hoy encola **todas** las peticiones, incluidas las ligeras. Sustituirlo por `p-limit` en las tareas pesadas (exportaciones, imágenes). |
-| Decidir sobre `queue_task_history` | Si el interceptor se retira, la tabla sobra. **Esta decisión bloquea la Fase 1**, así que hay que tomarla antes, aunque la ejecución sea aquí. |
+| Retirar el `QueueInterceptor` global | Hoy encola **todas** las peticiones, incluidas las ligeras. Sustituirlo por `p-limit` en las tareas pesadas (exportaciones, imágenes). **Adelantado: es requisito previo de la Fase 1**, porque esa migración elimina la tabla que el interceptor escribe. |
 | `Cache-Control` | La caché en memoria ya está unificada; falta la capa HTTP. |
 | Acotar listados grandes | `limit` no tiene tope y `noPagination=true` devuelve la tabla entera. Limitar solo uno no protege de nada: es una sola decisión. |
 
@@ -1102,17 +1112,21 @@ guard, pendiente `GET_LOCK` si llega a haber más de una instancia).
 ```
 Fase 0 ✅
    │
-   ├──► Fase 1 (BD) ──┐        ◄── necesita: dump de producción
-   │                  │        ◄── necesita: decisión de queue_task_history (Fase 5)
-   │                  ▼
-   └──► Fase 2 ──► Fase 3 ──► Fase 4
-                                 ▲
-                      Fase 5 ────┘  (independiente; adelantable)
+   ├──► Fase 2 🔄 ──► Fase 3 ──► Fase 4
+   │
+   └──► [retirar QueueInterceptor]  ──►  Fase 1 (BD) ⏸
+            (trozo de la Fase 5)              ▲
+                                              └── necesita: espejo de producción
 ```
 
-La Fase 2 no depende de la Fase 1: se puede empezar en paralelo mientras llega
-el dump. Lo que **no** debe hacerse en paralelo es tocar entidades en la Fase 2,
-porque el parche de la Fase 1 dejaría de aplicar.
+La Fase 2 no depende de la Fase 1, así que avanza mientras aquella está
+aplazada. Dos restricciones:
+
+1. **La Fase 2 no toca entidades.** Si lo hiciera, el parche de la Fase 1
+   dejaría de aplicar.
+2. **La Fase 1 ya no puede ir antes que el trozo de la Fase 5** que retira el
+   `QueueInterceptor`, porque la migración elimina la tabla que ese interceptor
+   escribe.
 
 ---
 

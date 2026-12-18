@@ -59,8 +59,36 @@ corrige la cadena completa: `TaskMetadata.userId`, las firmas de
 > Si el bloque E8 decide retirar el `QueueInterceptor`, esta tabla sobra entera
 > y todo este punto desaparece.
 
+## Decisiones tomadas (18 dic 2026)
+
+**`queue_task_history` se elimina.** No se renombran sus 14 columnas: la tabla
+desaparece. Su `usuarioId` guardaba un uuid en un `int`, así que el histórico no
+es interpretable y no hay nada que preservar.
+
+> ⚠️ **Esto crea un requisito de orden.** Esa tabla la escribe el
+> `QueueInterceptor` global. Borrarla mientras el interceptor sigue activo hace
+> fallar la aplicación en la primera petición que intente registrar. **Retirar
+> el interceptor y la entidad `QueueTaskHistory` deja de ser trabajo de la Fase
+> 5 y pasa a ser requisito previo de esta migración.**
+>
+> Efecto sobre `entities-snake-case.patch`: los trozos que tocaban `usuarioId`
+> (la entidad, `TaskMetadata` y los DTOs de filtro de la cola) sobran una vez
+> que la tabla y el interceptor desaparecen. Hay que regenerar el parche sin
+> ellos, o aplicarlos y borrarlos después junto con el módulo.
+
+**`contacto` se renombra a `configuracion_contacto`.** Guarda una sola fila con
+la configuración de contacto del sitio, no un listado de mensajes. Es un
+`RENAME TABLE` reversible y sin pérdida de datos, pero obliga a cambiar
+`@Entity('contacto')` en el mismo despliegue.
+
+**La Fase 1 queda aplazada.** Todo lo de esta carpeta está listo para cuando se
+retome; no hay espejo de producción montado, así que los sondeos no se han
+ejecutado y los bloques CONDICIONAL siguen sin resolver.
+
 ## Orden de ejecución
 
+0. **Retirar el `QueueInterceptor` global y la entidad `QueueTaskHistory`**
+   (ver arriba: es requisito, no opcional).
 1. Restaurar el dump de producción en un espejo local (E6.1).
 2. `pnpm run db:probe` contra el espejo.
 3. Completar `restructure.draft.ts` con los nombres reales de las claves

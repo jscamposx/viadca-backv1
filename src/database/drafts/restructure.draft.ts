@@ -70,36 +70,36 @@ export class RestructureDraft implements MigrationInterface {
       `ALTER TABLE \`hoteles\` RENAME COLUMN \`isCustom\` TO \`is_custom\``,
     );
 
-    // CONDICIONAL (sondeo 1): si el bloque E8 decide eliminar
-    // `queue_task_history`, borra esta tabla en vez de renombrar sus 14
-    // columnas. No tiene sentido migrar una tabla que se va a tirar.
-    const columnasCola: [string, string][] = [
-      ['taskId', 'task_id'],
-      ['usuarioNombre', 'usuario_nombre'],
-      ['usuarioRol', 'usuario_rol'],
-      ['userAgent', 'user_agent'],
-      ['enqueuedAt', 'enqueued_at'],
-      ['startedAt', 'started_at'],
-      ['completedAt', 'completed_at'],
-      ['waitTimeMs', 'wait_time_ms'],
-      ['executionTimeMs', 'execution_time_ms'],
-      ['totalTimeMs', 'total_time_ms'],
-      ['queueLengthAtEnqueue', 'queue_length_at_enqueue'],
-      ['errorMessage', 'error_message'],
-      ['errorStack', 'error_stack'],
-    ];
-
-    for (const [antes, despues] of columnasCola) {
-      await queryRunner.query(
-        `ALTER TABLE \`queue_task_history\` RENAME COLUMN \`${antes}\` TO \`${despues}\``,
-      );
-    }
+    // ── DECIDIDO: `queue_task_history` se elimina ──────────────────
+    //
+    // No se renombran sus 14 columnas porque la tabla desaparece. Su columna
+    // `usuarioId` guardaba un uuid en un `int`, así que el histórico no es
+    // interpretable y no hay nada que preservar.
+    //
+    // ⚠️ REQUISITO DE ORDEN, no opcional: esta tabla la escribe el
+    // `QueueInterceptor` global. Si se borra mientras el interceptor sigue
+    // activo, la aplicación falla en la primera petición que intente
+    // registrar. Antes de ejecutar esta migración hay que retirar el
+    // interceptor y la entidad `QueueTaskHistory` (tarea de la Fase 5).
+    //
+    // Consecuencia para `entities-snake-case.patch`: los cambios que hacía
+    // sobre `usuarioId` (entidad, TaskMetadata, DTOs de filtro) sobran una vez
+    // que la tabla y el interceptor desaparecen. Hay que regenerar el parche
+    // sin esos trozos, o aplicarlos y borrarlos después junto con el módulo.
+    await queryRunner.query(`DROP TABLE IF EXISTS \`queue_task_history\``);
 
     // ═══════════════════════════════════════════════════════════════
     // 2. RENOMBRADO DE TABLA (E4)
     // ═══════════════════════════════════════════════════════════════
     // Singular frente a `paquetes`, `destinos`, `hoteles`, `imagenes`…
     await queryRunner.query(`RENAME TABLE \`itinerario\` TO \`itinerarios\``);
+
+    // DECIDIDO: `contacto` guarda una sola fila con la configuración de
+    // contacto del sitio, no un listado de mensajes. El nombre pasa a decir
+    // lo que contiene.
+    await queryRunner.query(
+      `RENAME TABLE \`contacto\` TO \`configuracion_contacto\``,
+    );
 
     // ═══════════════════════════════════════════════════════════════
     // 3. TIPOS DE CLAVES FORÁNEAS (E3)
@@ -165,18 +165,6 @@ export class RestructureDraft implements MigrationInterface {
     );
 
     // ═══════════════════════════════════════════════════════════════
-    // 5. queue_task_history.usuario_id (E3) — CONDICIONAL al sondeo 5
-    // ═══════════════════════════════════════════════════════════════
-    // Declarada `int` pero `usuarios.id` es uuid: nunca pudo referenciar nada.
-    // La conversión NO es en sitio y NO recupera valores.
-    await queryRunner.query(
-      `ALTER TABLE \`queue_task_history\` DROP COLUMN \`usuarioId\``,
-    );
-    await queryRunner.query(
-      `ALTER TABLE \`queue_task_history\` ADD COLUMN \`usuario_id\` CHAR(36) NULL`,
-    );
-
-    // ═══════════════════════════════════════════════════════════════
     // 6. imagenes.contenido (E3) — CONDICIONAL al sondeo 4
     // ═══════════════════════════════════════════════════════════════
     // SOLO si el sondeo dice que no hay filas de más de 2048 caracteres.
@@ -213,12 +201,13 @@ export class RestructureDraft implements MigrationInterface {
   }
 
   public async down(queryRunner: QueryRunner): Promise<void> {
-    // El revert deshace todo salvo una cosa, y conviene tenerlo presente:
+    // El revert deshace el esquema, pero NO es simétrico en un punto:
     //
-    //   ⚠️ `queue_task_history.usuarioId` NO se recupera. El `up` la borró y
-    //      la recreó con otro tipo; `down` la deja con valores NULL. Eran datos
-    //      de auditoría sin integridad referencial (int contra uuid), pero
-    //      quede dicho que la vuelta atrás no es simétrica.
+    //   ⚠️ `queue_task_history` NO se recupera. El `up` la elimina entera y
+    //      aquí no se recrea: reconstruir una tabla vacía con el mismo nombre
+    //      daría una falsa sensación de vuelta atrás, cuando sus filas ya no
+    //      existen. Si hace falta recuperarla, se restaura del backup previo a
+    //      la migración, que es un paso obligatorio del despliegue.
 
     await queryRunner.query(
       `ALTER TABLE \`imagenes\` DROP INDEX \`idx_imagenes_hotel\``,
@@ -234,13 +223,6 @@ export class RestructureDraft implements MigrationInterface {
     );
 
     await queryRunner.query(
-      `ALTER TABLE \`queue_task_history\` DROP COLUMN \`usuario_id\``,
-    );
-    await queryRunner.query(
-      `ALTER TABLE \`queue_task_history\` ADD COLUMN \`usuarioId\` INT NULL`,
-    );
-
-    await queryRunner.query(
       `ALTER TABLE \`paquetes\` MODIFY COLUMN \`moneda\` VARCHAR(3) NOT NULL DEFAULT 'MXN'`,
     );
     await queryRunner.query(
@@ -250,6 +232,9 @@ export class RestructureDraft implements MigrationInterface {
     // Los MODIFY de las FKs se revierten con el tipo anterior (varchar(255)).
     // Mismos nombres de FK que en `up`: sustitúyelos igual.
 
+    await queryRunner.query(
+      `RENAME TABLE \`configuracion_contacto\` TO \`contacto\``,
+    );
     await queryRunner.query(`RENAME TABLE \`itinerarios\` TO \`itinerario\``);
 
     await queryRunner.query(
