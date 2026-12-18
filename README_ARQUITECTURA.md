@@ -943,7 +943,7 @@ contrato de la API intacto, salvo donde se diga lo contrario de forma explícita
 | --- | --- | --- |
 | **0 — Estabilización y seguridad** | Cerrar brechas sin tocar arquitectura | ✅ **Terminada** |
 | **1 — Reestructuración de la base de datos** | Esquema coherente, migraciones, datos conservados | ⏸ **Aplazada** por decisión; todo preparado |
-| **2 — Fundaciones y fronteras** | `shared/`, logger, health, `paths`, linter de fronteras | 🔄 **En curso** |
+| **2 — Fundaciones y fronteras** | `shared/`, logger, health, `paths`, linter de fronteras | ✅ **Terminada** |
 | **3 — Módulos piloto** | Validar Clean Architecture con riesgo bajo | ⏸ |
 | **4 — Descomposición del core** | Desmontar las God Classes | ⏸ |
 | **5 — Concurrencia y recursos** | Proteger CPU/RAM sin servicios extra | ⏸ |
@@ -1040,22 +1040,52 @@ contra el esquema nuevo.
 
 ---
 
-### Fase 2 — Fundaciones y fronteras
+### Fase 2 — Fundaciones y fronteras ✅
 
-Lo que quedó de la «Fase 1» original una vez que `core/config` y
-`core/database` se adelantaron a la Fase 0.
-
-| Acción | Detalle |
+| Entregado | Detalle |
 | --- | --- |
-| `src/shared/` | Puertos `StoragePort`, `MailerPort`, `CachePort`, `PaginationResult`. Hoy los servicios dependen de Cloudinary y Nodemailer directamente. |
-| Logging estructurado | `nestjs-pino` con `correlationId` y redacción de campos sensibles. La Fase 0 dejó `Logger` de Nest, que es correcto pero no estructurado. |
-| Health checks | `@nestjs/terminus`: `/health/live` y `/health/ready`. |
-| `tsconfig` `paths` | Hoy no hay ninguno: todos los imports son relativos, y `src/mayoristas/dto/` importa de `src/paquetes/dto/`. |
-| Linter de fronteras | `eslint-plugin-boundaries` en CI. **Sin esto, las fases 3 y 4 se deshacen solas** en cuanto alguien añada un import cómodo. |
+| `src/shared/` | `StoragePort`, `MailerPort`, `CachePort` y `ResultadoPaginado`. Clases abstractas, no interfaces: Nest necesita un valor en tiempo de ejecución como token, y con una interfaz haría falta `@Inject()` con un token de texto en cada consumidor. |
+| `src/infrastructure/` | Un adaptador por puerto, y `InfrastructureModule` (global) como **único** sitio que sabe qué tecnología hay detrás de cada uno. |
+| Logging estructurado | `nestjs-pino` con redacción de campos sensibles, `x-request-id` propagado y health silenciado. |
+| Health checks | `@nestjs/terminus`: `/health/live`, `/health/ready` y `/health`. |
+| `tsconfig` `paths` | `@core/*`, `@shared/*`, `@infra/*`, con `tsc-alias` para que el JS emitido funcione. |
+| Fronteras en el linter | `no-restricted-imports`, verificado con violaciones deliberadas. |
 
-**Criterio de éxito:** el linter falla en CI ante un import que cruce una
-frontera; cero dependencias directas a Cloudinary o Nodemailer fuera de
-`infrastructure/`.
+**Criterio de éxito, cumplido:** cero dependencias directas a Cloudinary o
+Nodemailer fuera de `infrastructure/`, comprobado con grep; y el linter falla
+ante un import que cruce una frontera, comprobado introduciendo tres
+violaciones y viendo que las marca las tres.
+
+**Lo que se verificó de verdad**, porque el typecheck no alcanza:
+
+- Se arrancó el `dist` compilado: `InfrastructureModule`, `LoggerModule`,
+  `TerminusModule` y `HealthModule` inicializan y los tres enlaces
+  puerto→adaptador se resuelven. Lo único que falla es MySQL, que no existe en
+  el entorno de desarrollo local.
+- Se inspeccionó el JS emitido: `tsc-alias` convierte `@shared/...` en rutas
+  relativas. Sin ese paso, `node dist/main` fallaría al resolver los alias —
+  `tsc` no los reescribe.
+
+**Dos decisiones que conviene conocer:**
+
+1. **`eslint-plugin-boundaries` se descartó.** Era la herramienta recomendada en
+   la sección 7, y se instaló, pero no se consiguió que marcara una violación
+   deliberada: ni con la API v7 (`boundaries/dependencies` con `policies`), ni
+   probando media docena de formas de `boundaries/elements`. Una frontera que no
+   se puede demostrar que falla es peor que ninguna, porque da una seguridad que
+   no existe. En su lugar va `no-restricted-imports`, que es más tosco pero se
+   verifica en segundos — y de hecho **encontró dos violaciones reales** nada
+   más activarse.
+2. **`src/cloudinary/` queda excluida de la regla.** Que importe el SDK de
+   Cloudinary no es una violación: *es* la integración. Lo que falta es moverla
+   a `infrastructure/`, y eso es trabajo de la Fase 3, porque su
+   `upload.controller.ts` es presentación y la carpeta no se puede mover entera
+   sin partirla antes.
+
+**El `EmailService` se quedó a medias, a propósito.** Ya no crea el transporte
+—eso es del adaptador— pero sigue teniendo 451 líneas donde conviven plantillas
+HTML, decisiones de a quién se escribe y una consulta a la tabla de contacto.
+Partirlo es la Fase 4.
 
 ---
 

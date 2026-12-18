@@ -11,12 +11,20 @@ import { json, urlencoded } from 'express';
 import * as cookieParser from 'cookie-parser';
 import helmet from 'helmet';
 import { ConfigService } from '@nestjs/config';
+import { Logger as PinoLogger } from 'nestjs-pino';
 import { AppConfig } from './core/config';
 
 const logger = new Logger('Bootstrap');
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
+  // `bufferLogs` retiene los mensajes del arranque hasta que Pino está listo,
+  // en vez de emitirlos con el logger por defecto y perder el formato.
+  const app = await NestFactory.create(AppModule, { bufferLogs: true });
+
+  // A partir de aquí todo el logging de Nest pasa por Pino: una sola salida
+  // estructurada en lugar de dos formatos conviviendo.
+  app.useLogger(app.get(PinoLogger));
+  app.flushLogs();
 
   // La configuración ya está validada por `core/config`: si FRONTEND_URL falta
   // en producción, la app no ha llegado hasta aquí.

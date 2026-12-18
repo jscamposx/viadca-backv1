@@ -31,4 +31,81 @@ export default tseslint.config(
       '@typescript-eslint/no-unsafe-argument': 'warn'
     },
   },
+
+  // ─────────────────────────────────────────────────────────────────────
+  // Fronteras de arquitectura
+  //
+  // Sin esto, las fases siguientes se deshacen solas: basta con que alguien
+  // añada un import cómodo para que la separación desaparezca, y en una
+  // revisión de código eso no se ve. El linter sí lo ve.
+  //
+  // Se usa `no-restricted-imports`, de ESLint, en lugar de
+  // `eslint-plugin-boundaries`: con el plugin no conseguí que marcara una
+  // violación deliberada, y una frontera que no se puede demostrar que falla
+  // es peor que ninguna, porque da una seguridad que no existe. Esto es más
+  // tosco y se verifica en segundos.
+  // ─────────────────────────────────────────────────────────────────────
+  {
+    // `shared/` son contratos: no pueden depender de nadie. Es lo que hace que
+    // un puerto sea un puerto. Si `StoragePort` importara el adaptador de
+    // Cloudinary, la inversión de dependencias sería decorativa.
+    files: ['src/shared/**/*.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              group: [
+                '**/infrastructure/**',
+                '@infra/**',
+                '**/core/**',
+                '@core/**',
+                '../../*/**',
+              ],
+              message:
+                'shared/ no puede depender de nada: son contratos. Si un puerto necesita algo de fuera, es que no es un puerto.',
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    // Un módulo de dominio pide el puerto, no el adaptador.
+    files: ['src/**/*.ts'],
+    ignores: [
+      'src/shared/**',
+      'src/infrastructure/**',
+      // `app.module.ts` registra `InfrastructureModule`: es el punto de
+      // composición, el único sitio donde conocer los adaptadores es correcto.
+      'src/app.module.ts',
+      // `src/cloudinary/` ES la integración con Cloudinary; que importe el SDK
+      // no es una violación, es su trabajo. Lo que falta es moverla a
+      // `infrastructure/`, y eso es la Fase 3 (módulo `media`): su
+      // `upload.controller.ts` es presentación, así que la carpeta no se puede
+      // mover entera sin partirla antes. Mientras tanto, queda excluida y el
+      // adaptador ya la envuelve, así que nadie más la toca.
+      'src/cloudinary/**',
+    ],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              group: ['**/infrastructure/**', '@infra/**'],
+              message:
+                'No importes de infrastructure/: inyecta el puerto de shared/ y deja que InfrastructureModule elija la implementación.',
+            },
+            {
+              group: ['cloudinary', 'nodemailer'],
+              message:
+                'No uses Cloudinary ni Nodemailer directamente: usa StoragePort o MailerPort. El adaptador vive en infrastructure/.',
+            },
+          ],
+        },
+      ],
+    },
+  },
 );

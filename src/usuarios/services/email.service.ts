@@ -1,17 +1,20 @@
 import { Injectable, Logger } from '@nestjs/common';
-import * as nodemailer from 'nodemailer';
 import * as path from 'path';
 import * as fs from 'fs';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Contacto } from '../../entities/contacto.entity';
-import { AppConfig, MailConfig } from '../../core/config';
+import { AppConfig } from '../../core/config';
+import {
+  AdjuntoCorreo,
+  CorreoSaliente,
+  MailerPort,
+} from '@shared/ports/mailer.port';
 
 @Injectable()
 export class EmailService {
   private readonly logger = new Logger(EmailService.name);
-  private transporter: nodemailer.Transporter;
   private recentlySent = new Map<string, number>();
 
   private logoPath: string | null;
@@ -34,24 +37,29 @@ export class EmailService {
   constructor(
     private readonly configService: ConfigService,
     @InjectRepository(Contacto) private readonly contactoRepo: Repository<Contacto>,
+    // El transporte lo aporta el adaptador. Este servicio se queda con lo que
+    // de verdad le toca: qué correo se envía, a quién y con qué plantilla.
+    private readonly mailer: MailerPort,
   ) {
-    const mail = this.configService.get<MailConfig>('mail')!;
-    const { host, port, user, pass } = mail;
+    this.logoPath = this.resolveLogoPath();
+  }
 
-    if (!host || !port || !user || !pass) {
-      throw new Error('❌ Variables de entorno SMTP incompletas. Verifica SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS');
+  /**
+   * El logo va como imagen inline en todas las plantillas, referenciada desde
+   * el HTML con `cid:`. Estaba repetido en los cuatro envíos.
+   */
+  private adjuntoLogo(): AdjuntoCorreo[] {
+    if (!this.logoPath) {
+      return [];
     }
 
-    const secure = mail.secure || port === 465;
-
-    this.transporter = nodemailer.createTransport({
-      host,
-      port,
-      secure,
-      auth: { user, pass },
-    });
-
-    this.logoPath = this.resolveLogoPath();
+    return [
+      {
+        nombre: path.basename(this.logoPath),
+        ruta: this.logoPath,
+        cid: this.logoCid,
+      },
+    ];
   }
 
   private async getSoporteEmail(): Promise<string | null> {
@@ -238,27 +246,19 @@ export class EmailService {
       `Verificar correo: ${verificationUrl}\n\n` +
       'Si no te registraste en Viadca, puedes ignorar este correo.';
 
-    const attachments = this.logoPath
-      ? [
-          {
-            filename: path.basename(this.logoPath),
-            path: this.logoPath,
-            cid: this.logoCid,
-          },
-        ]
-      : [];
+    const attachments = this.adjuntoLogo();
 
     const mailOptions = {
-      from: this.getFrom(),
-      to: email,
-      subject: 'Verifica tu cuenta - Viadca',
+      remitenteNombre: this.getFrom().name,
+      para: email,
+      asunto: 'Verifica tu cuenta - Viadca',
       html: await this.getEmailTemplate(content, '¡Bienvenido a Viadca!', '#3498DB'),
-      text,
-      attachments,
-    } as nodemailer.SendMailOptions;
+      texto: text,
+      adjuntos: attachments,
+    };
 
     try {
-      await this.transporter.sendMail(mailOptions);
+      await this.mailer.enviar(mailOptions);
       this.logger.log(`Email de verificación enviado a: ${email}`);
     } catch (error) {
       this.logger.error(
@@ -309,31 +309,23 @@ export class EmailService {
       `Restablecer contraseña: ${resetUrl}\n\n` +
       'Si no solicitaste este restablecimiento, ignora este correo.';
 
-    const attachments = this.logoPath
-      ? [
-          {
-            filename: path.basename(this.logoPath),
-            path: this.logoPath,
-            cid: this.logoCid,
-          },
-        ]
-      : [];
+    const attachments = this.adjuntoLogo();
 
     const mailOptions = {
-      from: this.getFrom(),
-      to: email,
-      subject: 'Restablece tu contraseña - Viadca',
+      remitenteNombre: this.getFrom().name,
+      para: email,
+      asunto: 'Restablece tu contraseña - Viadca',
       html: await this.getEmailTemplate(
         content,
         'Restablecimiento de contraseña',
         '#E74C3C',
       ),
-      text,
-      attachments,
-    } as nodemailer.SendMailOptions;
+      texto: text,
+      adjuntos: attachments,
+    };
 
     try {
-      await this.transporter.sendMail(mailOptions);
+      await this.mailer.enviar(mailOptions);
       this.logger.log(`Email de restablecimiento enviado a: ${email}`);
     } catch (error) {
       this.logger.error(
@@ -379,27 +371,19 @@ export class EmailService {
       'Ya puedes iniciar sesión en Viadca.\n\n' +
       `Iniciar sesión: ${loginUrl}`;
 
-    const attachments = this.logoPath
-      ? [
-          {
-            filename: path.basename(this.logoPath),
-            path: this.logoPath,
-            cid: this.logoCid,
-          },
-        ]
-      : [];
+    const attachments = this.adjuntoLogo();
 
     const mailOptions = {
-      from: this.getFrom(),
-      to: email,
-      subject: '¡Cuenta verificada exitosamente! - Viadca',
+      remitenteNombre: this.getFrom().name,
+      para: email,
+      asunto: '¡Cuenta verificada exitosamente! - Viadca',
       html: await this.getEmailTemplate(content, '¡Cuenta verificada!', '#27AE60'),
-      text,
-      attachments,
-    } as nodemailer.SendMailOptions;
+      texto: text,
+      adjuntos: attachments,
+    };
 
     try {
-      await this.transporter.sendMail(mailOptions);
+      await this.mailer.enviar(mailOptions);
       this.logger.log(`Email de bienvenida enviado a: ${email}`);
     } catch (error) {
       this.logger.error(
@@ -418,30 +402,22 @@ export class EmailService {
     subject: string,
     htmlContent: string,
   ): Promise<void> {
-    const attachments = this.logoPath
-      ? [
-          {
-            filename: 'logo.png',
-            path: this.logoPath,
-            cid: this.logoCid,
-          },
-        ]
-      : [];
-
-    const mailOptions: nodemailer.SendMailOptions = {
-      from: this.configService.get<string>('SMTP_FROM'),
-      to,
-      subject,
+    // Antes este envío usaba `filename: 'logo.png'` fijo mientras los otros
+    // tres usaban el nombre real del archivo. Ahora los cuatro comparten
+    // `adjuntoLogo()`.
+    const mailOptions: CorreoSaliente = {
+      remitenteNombre: this.getFrom().name,
+      para: to,
+      asunto: subject,
       html: htmlContent,
-      attachments,
+      adjuntos: this.adjuntoLogo(),
     };
 
-    if (!mailOptions.from) {
-      throw new Error('❌ Variable de entorno SMTP_FROM no configurada');
-    }
+    // La comprobación de SMTP_FROM desaparece: el remitente lo resuelve el
+    // adaptador, que falla al arrancar si no hay ningún buzón configurado.
 
     try {
-      await this.transporter.sendMail(mailOptions);
+      await this.mailer.enviar(mailOptions);
       this.logger.log(`✅ Email personalizado enviado a: ${to} - Asunto: "${subject}"`);
     } catch (error) {
       this.logger.error(`❌ Error enviando email personalizado a ${to}:`, error);
