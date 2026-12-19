@@ -6,6 +6,7 @@ import {
   PaquetesPublicController,
 } from './paquetes.controller';
 import { PaquetesService } from './paquetes.service';
+import { ImagenesPaqueteService } from './application/imagenes-paquete.service';
 import { PaquetesNotificacionService } from './paquetes-notificacion.service';
 import { Destino } from '../entities/destino.entity';
 import { Imagen } from '../entities/imagen.entity';
@@ -35,6 +36,6 @@ import { NotificacionesModule } from '../notificaciones/notificaciones.module';
     NotificacionesModule,
   ],
   controllers: [PaquetesController, PaquetesPublicController],
-  providers: [PaquetesService, PaquetesNotificacionService],
+  providers: [PaquetesService, ImagenesPaqueteService, PaquetesNotificacionService],
 })
 export class PaquetesModule {}

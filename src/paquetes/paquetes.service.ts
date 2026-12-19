@@ -19,6 +19,12 @@ import { UpdateHotelDto } from './dto/update-hotel.dto';
 import { PaginatedResponse } from './dto/pagination.dto';
 import { PaquetesQueryDto } from './dto/paquetes-query.dto';
 import { StoragePort } from '@shared/ports/storage.port';
+import { ImagenesPaqueteService } from './application/imagenes-paquete.service';
+import { puedeAcceder } from './domain/acceso-paquete';
+import {
+  normalizarTipoAcceso,
+  notificaAAutorizados,
+} from './domain/tipo-acceso';
 import { SoftDeleteService } from '../common/services/soft-delete.service';
 import { PaquetePublicListDto } from './dto/paquete-public-list.dto';
 import { Usuario } from '../entities/usuario.entity';
@@ -46,6 +52,7 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
     private readonly usuarioRepository: Repository<Usuario>,
     private readonly storage: StoragePort,
     private readonly notificacionService: PaquetesNotificacionService,
+    private readonly imagenes: ImagenesPaqueteService,
     private readonly dataSource: DataSource,
     @Inject(CACHE_MANAGER) private readonly cache: Cache,
   ) {
@@ -274,7 +281,7 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
 
       if (imagenesDto && imagenesDto.length > 0) {
         try {
-          paquete.imagenes = await this.processImagenesWithCloudinary(
+          paquete.imagenes = await this.imagenes.procesarVarias(
             imagenesDto,
             'paquetes',
           );
@@ -287,7 +294,7 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
       if (hotelDto !== null && hotelDto !== undefined) {
         try {
           const hotelImagenes = hotelDto.imagenes
-            ? await this.processImagenesWithCloudinary(hotelDto.imagenes, 'hoteles')
+            ? await this.imagenes.procesarVarias(hotelDto.imagenes, 'hoteles')
             : [];
 
           paquete.hotel = this.hotelRepository.create({
@@ -339,11 +346,12 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
 
       this.logger.log(`✅ Paquete creado exitosamente: ${paqueteGuardado.codigoUrl}`);
 
-      // 📧 Enviar notificaciones solo si es tipo 'privado' y tiene usuarios autorizados
-      // No enviar notificaciones para 'link-privado' (acceso público con URL)
-      const tipoAcceso = paqueteGuardado.tipoAcceso || 'publico';
+      // A 'link-privado' no se notifica: cualquiera con la URL entra, así que
+      // no hay acceso que conceder. La regla vive en domain/tipo-acceso.
       if (
-        tipoAcceso === 'privado' &&
+        notificaAAutorizados(
+          normalizarTipoAcceso(paqueteGuardado.tipoAcceso),
+        ) &&
         paqueteGuardado.usuariosAutorizados?.length > 0
       ) {
         // Enviar notificaciones de forma asíncrona (no bloqueante)
@@ -381,26 +389,26 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
     }
   }
 
-  async createImage(
-    paqueteId: string,
-    createImagenDto: CreateImagenDto,
-  ): Promise<Imagen> {
+
+  /**
+   * Las imágenes se gestionan en `ImagenesPaqueteService`. Estos dos métodos se
+   * conservan porque el controlador los llama: delegan y ya está.
+   */
+  createImage(paqueteId: string, dto: CreateImagenDto) {
+    return this.crearImagenDePaquete(paqueteId, dto);
+  }
+
+  removeImage(imagenId: string): Promise<void> {
+    return this.imagenes.eliminar(imagenId);
+  }
+
+  private async crearImagenDePaquete(paqueteId: string, dto: CreateImagenDto) {
     const paquete = await this.findOne(paqueteId);
+    const procesada = await this.imagenes.procesarUna(dto, 'paquetes');
 
-    const imagenProcessed = await this.processImageWithCloudinary(
-      createImagenDto,
-      'paquetes',
+    return this.imagenRepository.save(
+      this.imagenRepository.create({ ...procesada, paquete }),
     );
-
-    const nuevaImagen = this.imagenRepository.create({
-      ...imagenProcessed,
-      paquete,
-    });
-    const imagenGuardada = await this.imagenRepository.save(nuevaImagen);
-
-    await this.invalidarCacheListadoPublico();
-
-    return imagenGuardada;
   }
 
   async findAllPaquetes(): Promise<PaqueteListDto[]> {
@@ -711,7 +719,7 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
       }
     }
     if (imagenesDto) {
-      paquete.imagenes = await this.prepareImagesForSave(
+      paquete.imagenes = await this.imagenes.prepararParaGuardar(
         paquete.imagenes,
         imagenesDto,
         'paquetes',
@@ -751,11 +759,11 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
     // Guardar el paquete
     const paqueteActualizado = await this.paqueteRepository.save(paquete);
 
-    // 📧 Enviar notificaciones SOLO a NUEVOS usuarios autorizados
-    // Solo para paquetes tipo 'privado' (no para 'link-privado')
-    const tipoAcceso = paqueteActualizado.tipoAcceso || 'publico';
+    // Solo a los usuarios NUEVOS, y solo si el tipo notifica.
     if (
-      tipoAcceso === 'privado' &&
+      notificaAAutorizados(
+        normalizarTipoAcceso(paqueteActualizado.tipoAcceso),
+      ) &&
       usuariosAutorizadosIds !== undefined
     ) {
       const nuevosUsuarios = this.notificacionService.detectarNuevosUsuarios(
@@ -918,39 +926,6 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
     }
   }
 
-  async removeImage(imagenId: string): Promise<void> {
-    const imagen = await this.imagenRepository.findOne({
-      where: { id: imagenId },
-    });
-
-    if (!imagen) {
-      throw new NotFoundException(`Imagen con ID "${imagenId}" no encontrada.`);
-    }
-
-    if (imagen.tipo === 'cloudinary' && imagen.cloudinary_public_id) {
-      try {
-        await this.storage.eliminar(imagen.cloudinary_public_id);
-        this.logger.log(
-          `Imagen eliminada de Cloudinary: ${imagen.cloudinary_public_id}`,
-        );
-      } catch (error) {
-        this.logger.error('Error al eliminar imagen de Cloudinary:', error?.stack);
-      }
-    } else {
-      this.logger.log(
-        `Imagen tipo '${imagen.tipo}' no requiere eliminación de Cloudinary`,
-      );
-    }
-
-    const result = await this.imagenRepository.delete(imagenId);
-    if (result.affected === 0) {
-      throw new NotFoundException(
-        `Error al eliminar imagen con ID "${imagenId}".`,
-      );
-    }
-
-    await this.invalidarCacheListadoPublico();
-  }
 
   private async findMayoristasByIds(ids: string[]): Promise<Mayoristas[]> {
     if (!ids || ids.length === 0) return [];
@@ -1011,7 +986,7 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
     Object.assign(hotel, hotelDetails);
 
     if (imagenesDto) {
-      hotel.imagenes = await this.prepareImagesForSave(
+      hotel.imagenes = await this.imagenes.prepararParaGuardar(
         hotel.imagenes,
         imagenesDto,
         'hoteles',
@@ -1054,194 +1029,8 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
     return paquete;
   }
 
-  private async prepareImagesForSave(
-    imagenesActuales: Imagen[],
-    imagenesDto: UpdateImagenDto[],
-    folder: string = 'paquetes',
-  ): Promise<Imagen[]> {
-    const dtoImageIds = new Set(
-      imagenesDto.map((dto) => dto.id).filter(Boolean),
-    );
 
-    const imagenesAEliminar = (imagenesActuales || []).filter(
-      (img) => !dtoImageIds.has(img.id),
-    );
 
-    if (imagenesAEliminar.length > 0) {
-      for (const imagen of imagenesAEliminar) {
-        if (imagen.tipo === 'cloudinary' && imagen.cloudinary_public_id) {
-          try {
-            await this.storage.eliminar(
-              imagen.cloudinary_public_id,
-            );
-            this.logger.log(
-              `Imagen eliminada de Cloudinary: ${imagen.cloudinary_public_id}`,
-            );
-          } catch (error) {
-            this.logger.error('Error al eliminar imagen de Cloudinary:', error?.stack);
-          }
-        }
-      }
-      await this.imagenRepository.remove(imagenesAEliminar);
-    }
-
-    const batchSize = 3;
-    const imagenes: Imagen[] = [];
-
-    for (let i = 0; i < imagenesDto.length; i += batchSize) {
-      const batch = imagenesDto.slice(i, i + batchSize);
-
-      const batchPromises = batch.map(async (dto) => {
-        const imagenExistente = dto.id
-          ? (imagenesActuales || []).find((img) => img.id === dto.id)
-          : undefined;
-
-        if (imagenExistente) {
-          if (
-            dto.tipo === 'google_places_url' &&
-            dto.contenido &&
-            dto.contenido.startsWith('http')
-          ) {
-            const processedImage = await this.processImageWithCloudinary(
-              dto as any,
-              folder,
-            );
-            return Object.assign(imagenExistente, processedImage);
-          } else {
-            return Object.assign(imagenExistente, {
-              tipo: dto.tipo,
-              contenido: dto.contenido,
-              orden: dto.orden,
-              nombre: dto.nombre,
-              mime_type: dto.mime_type,
-              cloudinary_public_id:
-                dto.tipo === 'cloudinary'
-                  ? dto.cloudinary_public_id || imagenExistente.cloudinary_public_id
-                  : imagenExistente.cloudinary_public_id && dto.tipo !== 'cloudinary'
-                  ? null
-                  : imagenExistente.cloudinary_public_id,
-              cloudinary_url:
-                dto.tipo === 'cloudinary'
-                  ? dto.cloudinary_url || imagenExistente.cloudinary_url
-                  : imagenExistente.cloudinary_url && dto.tipo !== 'cloudinary'
-                  ? null
-                  : imagenExistente.cloudinary_url,
-            });
-          }
-        } else {
-          if (
-            dto.tipo === 'google_places_url' &&
-            dto.contenido &&
-            dto.contenido.startsWith('http')
-          ) {
-            return await this.processImageWithCloudinary(dto as any, folder);
-          } else {
-            const nuevaImagen = this.imagenRepository.create();
-            return Object.assign(nuevaImagen, {
-              ...dto,
-              cloudinary_public_id:
-                dto.tipo === 'cloudinary' ? dto.cloudinary_public_id || null : null,
-              cloudinary_url:
-                dto.tipo === 'cloudinary' ? dto.cloudinary_url || null : null,
-            });
-          }
-        }
-      });
-
-      const batchResults = await Promise.all(batchPromises);
-      imagenes.push(...batchResults);
-
-      if (i + batchSize < imagenesDto.length) {
-        await new Promise((resolve) => setTimeout(resolve, 100));
-      }
-    }
-
-    return imagenes;
-  }
-
-  async processImageWithCloudinary(
-    imageDto: CreateImagenDto,
-    folder: string = 'paquetes',
-  ): Promise<Imagen> {
-    try {
-      if (imageDto.tipo === 'google_places_url') {
-        // Descargar la imagen de Google Places y subirla a Cloudinary.
-        // La descarga pasa por validación anti-SSRF: HTTPS, lista blanca de
-        // dominios, bloqueo de direcciones internas, timeout y tope de tamaño.
-        const { buffer, contentType } = await descargarImagenRemota(
-          imageDto.contenido,
-        );
-        const mime = contentType || imageDto.mime_type || 'image/jpeg';
-        const nombre = imageDto.nombre || 'google-places.jpg';
-
-        // Antes aquí se fabricaba un `Express.Multer.File` falso solo para
-        // poder llamar a Cloudinary, en un servicio que no tiene nada que ver
-        // con HTTP. El puerto describe el archivo por lo que es.
-        const cloudinaryResult = await this.storage.subir(
-          {
-            contenido: buffer,
-            nombreOriginal: nombre,
-            mimeType: mime,
-            tamanoBytes: buffer.length,
-          },
-          folder,
-        );
-
-        return Object.assign(new Imagen(), {
-          ...imageDto,
-          tipo: 'cloudinary',
-          contenido: cloudinaryResult.url,
-          cloudinary_public_id: cloudinaryResult.publicId,
-          cloudinary_url: cloudinaryResult.url,
-          mime_type: mime,
-          nombre,
-        });
-      } else if (imageDto.tipo === 'url') {
-        return Object.assign(new Imagen(), {
-          ...imageDto,
-          cloudinary_public_id: null,
-          cloudinary_url: null,
-        });
-      } else if (imageDto.tipo === 'cloudinary') {
-        // Passthrough: ya viene con datos de Cloudinary (no base64)
-        return Object.assign(new Imagen(), imageDto);
-      } else {
-        return Object.assign(new Imagen(), imageDto);
-      }
-    } catch (error) {
-      this.logger.error('Error al procesar imagen:', error?.stack);
-      throw new Error(`Error al procesar imagen: ${error.message}`);
-    }
-  }
-
-  private async processImagenesWithCloudinary(
-    imagenesDto: CreateImagenDto[],
-    folder: string = 'paquetes',
-  ): Promise<Imagen[]> {
-    if (!imagenesDto || imagenesDto.length === 0) {
-      return [];
-    }
-
-    const batchSize = 3;
-    const imagenes: Imagen[] = [];
-
-    for (let i = 0; i < imagenesDto.length; i += batchSize) {
-      const batch = imagenesDto.slice(i, i + batchSize);
-
-      const batchPromises = batch.map((dto) =>
-        this.processImageWithCloudinary(dto, folder),
-      );
-
-      const batchResults = await Promise.all(batchPromises);
-      imagenes.push(...batchResults);
-
-      if (i + batchSize < imagenesDto.length) {
-        await new Promise((resolve) => setTimeout(resolve, 100));
-      }
-    }
-
-    return imagenes;
-  }
 
   private async processDestinosAsync(destinosDto: any[]): Promise<Destino[]> {
     if (!destinosDto || destinosDto.length === 0) {
@@ -1402,7 +1191,7 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
         favorito: paquete.favorito,
         personas: paquete.personas ?? null,
         esPublico: paquete.esPublico, // Para que el front sepa
-        tipoAcceso: paquete.tipoAcceso || 'publico', // Tipo de acceso
+        tipoAcceso: normalizarTipoAcceso(paquete.tipoAcceso),
       } as PaquetePublicListDto;
     });
   }
@@ -1551,7 +1340,7 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
         favorito: paquete.favorito,
         personas: paquete.personas ?? null,
         esPublico: paquete.esPublico, // ✅ Campo agregado
-        tipoAcceso: paquete.tipoAcceso || 'publico', // Tipo de acceso
+        tipoAcceso: normalizarTipoAcceso(paquete.tipoAcceso),
       } as PaquetePublicListDto;
     });
   }
@@ -1565,8 +1354,17 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
    * - Privados: solo usuarios logueados autorizados o admin
    * NO requiere verificación de email, solo login
    */
-  async canUserAccessPaquete(codigoUrl: string, userId?: string, userRole?: string): Promise<boolean> {
-    
+  /**
+   * Si un solicitante puede ver un paquete.
+   *
+   * La decisión está en `domain/acceso-paquete`, probada sin base de datos.
+   * Aquí solo queda traer la fila, que es lo único que necesita la base.
+   */
+  async canUserAccessPaquete(
+    codigoUrl: string,
+    userId?: string,
+    userRole?: string,
+  ): Promise<boolean> {
     const paquete = await this.paqueteRepository.findOne({
       where: { codigoUrl, eliminadoEn: null } as any,
       relations: ['usuariosAutorizados'],
@@ -1575,39 +1373,8 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
     if (!paquete) {
       return false;
     }
-    
-    if (!paquete.activo) {
-      return false;
-    }
-    
-    const tipoAcceso = paquete.tipoAcceso || 'publico'; // Default por si no existe
-    
-    // Tipo 1: PÚBLICO - Todos pueden verlo (aparece en listados)
-    if (tipoAcceso === 'publico') {
-      return true;
-    }
-    
-    // Tipo 2: LINK-PRIVADO - Cualquiera con el link puede verlo (sin login)
-    if (tipoAcceso === 'link-privado') {
-      return true;
-    }
-    
-    // Tipo 3: PRIVADO - Solo usuarios autorizados
-    
-    // Si es privado y no hay usuario logueado, no puede acceder
-    if (!userId) {
-      return false;
-    }
-    
-    // Admin puede ver todos los privados
-    if (userRole === 'admin') {
-      return true;
-    }
-    
-    // Verificar si el usuario está en la lista de autorizados
-    const isAuthorized = paquete.usuariosAutorizados?.some(u => u.id === userId) || false;
-    
-    return isAuthorized;
+
+    return puedeAcceder(paquete, { id: userId, rol: userRole });
   }
 
 }
