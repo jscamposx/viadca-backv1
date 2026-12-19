@@ -1,5 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { EmailService } from '../usuarios/services/email.service';
+import { EmailService } from '../notificaciones/email.service';
 import { Usuario } from '../entities/usuario.entity';
 import { Paquete } from './entidades/paquete.entity';
 import { generarEmailAccesoPaquete } from './templates/paquete-acceso.template';

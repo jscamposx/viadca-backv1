@@ -15,7 +15,8 @@ import { Hotel } from '../entities/hotel.entity';
 import { Usuario } from '../entities/usuario.entity';
 import { ExcelModule } from '../excel/excel.module';
 import { PdfModule } from '../pdf/pdf.module';
-import { UsuariosModule } from '../usuarios/usuarios.module';
+import { AuthModule } from '../auth/auth.module';
+import { NotificacionesModule } from '../notificaciones/notificaciones.module';
 
 @Module({
   imports: [
@@ -30,7 +31,8 @@ import { UsuariosModule } from '../usuarios/usuarios.module';
     ]),
     ExcelModule,
     PdfModule,
-    UsuariosModule,
+    AuthModule,
+    NotificacionesModule,
   ],
   controllers: [PaquetesController, PaquetesPublicController],
   providers: [PaquetesService, PaquetesNotificacionService],

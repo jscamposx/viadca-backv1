@@ -2,7 +2,7 @@ import { Controller, Get, Post, Query, Body, UseGuards } from '@nestjs/common';
 import { SkipThrottle } from '@nestjs/throttler';
 import { RequestQueueService } from '../../common/services/request-queue.service';
 import { QueueHistoryCleanupService } from '../../common/services/queue-history-cleanup.service';
-import { AdminGuard } from '../../usuarios/guards/admin.guard';
+import { AdminGuard } from '../../auth/guards/admin.guard';
 import { SkipQueue } from '../../common/decorators/skip-queue.decorator';
 import { QueueTaskHistoryFilterDto, QueueTaskStatsDto } from '../../common/dto/queue-task.dto';
 

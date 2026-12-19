@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { CloudinaryService } from '../../cloudinary/cloudinary.service';
+import { CloudinaryService } from './cloudinary.service';
 import {
   ArchivoAlmacenado,
   ArchivoSubible,

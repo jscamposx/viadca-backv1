@@ -1,6 +1,6 @@
 import { ValidationPipe, BadRequestException } from '@nestjs/common';
 import { PaquetesQueryDto } from './paquetes-query.dto';
-import { MayoristasQueryDto } from '../../mayoristas/dto/mayoristas-query.dto';
+import { MayoristasQueryDto } from '../../mayoristas/presentation/dto/mayoristas-query.dto';
 import { PaginationDto } from './pagination.dto';
 
 /**

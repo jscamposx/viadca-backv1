@@ -13,12 +13,12 @@
             "state": {
               "type": "markdown",
               "state": {
-                "file": "README_ARQUITECTURA.md",
+                "file": "README.md",
                 "mode": "source",
                 "source": false
               },
               "icon": "lucide-file",
-              "title": "README_ARQUITECTURA"
+              "title": "README"
             }
           }
         ]
@@ -99,7 +99,7 @@
             "state": {
               "type": "backlink",
               "state": {
-                "file": "README_ARQUITECTURA.md",
+                "file": "README.md",
                 "collapseAll": false,
                 "extraContext": false,
                 "sortOrder": "alphabetical",
@@ -118,7 +118,7 @@
             "state": {
               "type": "outgoing-link",
               "state": {
-                "file": "README_ARQUITECTURA.md",
+                "file": "README.md",
                 "linksCollapsed": false,
                 "unlinkedCollapsed": true
               },
@@ -161,7 +161,7 @@
             "state": {
               "type": "outline",
               "state": {
-                "file": "README_ARQUITECTURA.md",
+                "file": "README.md",
                 "followCursor": false,
                 "showSearch": false,
                 "searchQuery": ""
@@ -190,18 +190,22 @@
   },
   "active": "a6c91ae185f8393e",
   "lastOpenFiles": [
-    "README.md",
-    "BACKLOG_FASE0.md",
+    "src/contacto/contacto.module.ts.tmp.39198.91fe2af0f7eb",
+    "src/contacto/presentation/contacto.controller.ts",
+    "src/contacto/presentation/dto/contacto.dto.ts",
+    "src/contacto/infrastructure/typeorm-contacto.repository.ts",
+    "src/contacto/infrastructure/typeorm-contacto.repository.ts.tmp.39198.b539e9a179d0",
+    "src/contacto/application/contacto.service.ts",
+    "src/contacto/application/contacto.service.ts.tmp.39198.422e1e2a8e88",
+    "src/contacto/presentation/dto",
+    "src/contacto/presentation",
+    "src/contacto/infrastructure",
+    "src/contacto/application",
     "dist/assets/imagenes/logo.png",
-    "dist/assets/imagenes",
-    "dist/assets",
-    "dist/tsconfig.build.tsbuildinfo",
-    "dist/shared/index.d.ts",
-    "dist/shared/index.js",
-    "dist/shared/index.js.map",
-    "dist/shared/dto/resultado-paginado.js.map",
-    "dist/shared/dto/resultado-paginado.js",
-    "dist/shared/dto/resultado-paginado.d.ts",
-    "dist/shared/dto"
+    "src/database/drafts/LEEME-dia-de-la-migracion.md",
+    "README_EXPORTACION.md",
+    "README_ARQUITECTURA.md",
+    "BACKLOG_FASE0.md",
+    "README.md"
   ]
 }

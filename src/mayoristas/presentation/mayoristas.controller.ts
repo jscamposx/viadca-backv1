@@ -15,12 +15,15 @@ import {
   UseInterceptors,
   Query,
 } from '@nestjs/common';
-import { MayoristasService } from './mayoristas.service';
+import { MayoristasService } from '../application/mayoristas.service';
 import { CreateMayoristaDto } from './dto/create-mayorista.dto';
 import { UpdateMayoristaDto } from './dto/update-mayorista.dto';
-import { AdminGuard } from '../usuarios/guards/admin.guard';
+import { AdminGuard } from '../../auth/guards/admin.guard';
 import { Throttle, SkipThrottle } from '@nestjs/throttler';
-import { CacheInterceptor, /* CacheKey,*/ CacheTTL } from '@nestjs/cache-manager';
+import {
+  CacheInterceptor,
+  /* CacheKey,*/ CacheTTL,
+} from '@nestjs/cache-manager';
 import { MayoristasQueryDto } from './dto/mayoristas-query.dto';
 
 @Controller('admin/mayoristas')
@@ -39,16 +42,18 @@ export class MayoristasController {
   @Get()
   // Caché removido para admin no-stats
   findAll(
-    @Query(new ValidationPipe({ 
-      transform: true,
-      transformOptions: {
-        enableImplicitConversion: true, // Convierte automáticamente tipos
-      },
-      forbidNonWhitelisted: false, // Permitir filtros dinámicos
-      whitelist: false, // No remover propiedades no decoradas
-      forbidUnknownValues: false, // No rechazar valores desconocidos
-    })) 
-    paginationDto: MayoristasQueryDto
+    @Query(
+      new ValidationPipe({
+        transform: true,
+        transformOptions: {
+          enableImplicitConversion: true, // Convierte automáticamente tipos
+        },
+        forbidNonWhitelisted: false, // Permitir filtros dinámicos
+        whitelist: false, // No remover propiedades no decoradas
+        forbidUnknownValues: false, // No rechazar valores desconocidos
+      }),
+    )
+    paginationDto: MayoristasQueryDto,
   ) {
     return this.mayoristasService.findAllPaginated(paginationDto);
   }

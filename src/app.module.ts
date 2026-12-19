@@ -23,8 +23,10 @@ import {
 
 import { PaquetesModule } from './paquetes/paquetes.module';
 import { MayoristasModule } from './mayoristas/mayoristas.module';
+import { AuthModule } from './auth/auth.module';
+import { NotificacionesModule } from './notificaciones/notificaciones.module';
 import { UsuariosModule } from './usuarios/usuarios.module';
-import { CloudinaryModule } from './cloudinary/cloudinary.module';
+import { MediaModule } from './media/media.module';
 import { CleanupModule } from './common/cleanup.module';
 import { AdminModule } from './admin/admin.module';
 import { ContactoModule } from './contacto/contacto.module';
@@ -117,8 +119,10 @@ import { PdfModule } from './pdf/pdf.module';
     }),
     PaquetesModule,
     MayoristasModule,
+    AuthModule,
+    NotificacionesModule,
     UsuariosModule,
-    CloudinaryModule,
+    MediaModule,
     CleanupModule,
     AdminModule,
     ContactoModule,
