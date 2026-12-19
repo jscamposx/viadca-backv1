@@ -1113,7 +1113,7 @@ La fase cara: `paquetes` (1,601 líneas), `usuarios`, la plantilla de Excel
 | Separar `users` de `auth` | ✅ hecho | Se adelantó a la Fase 3, junto con `mayoristas` y `contacto` en cuatro capas. No había import circular: el acoplamiento era que cinco módulos importaban `UsuariosModule` solo por los guards. |
 | Desacoplar `PdfService` | ✅ hecho | Ya no inyecta `Repository<Paquete>`: recibe el paquete cargado. `PdfModule` dejó de registrar `TypeOrmModule`. |
 | Dividir `paquete-excel.template.ts` | 🚧 a medias | 1.767 → 1.376. Salieron la paleta, los estilos (316 líneas de datos) y el formateo (puro, con 38 pruebas). Faltan los builders por sección. |
-| Descomponer `paquetes.service.ts` | 🚧 a medias | 1.601 → 1.380. Salieron las reglas de acceso y las imágenes (245 líneas). Faltan `create` (234), `update` (166) y `findAllPaginated` (145), y los 7 repositorios inyectados. |
+| Descomponer `paquetes.service.ts` | 🚧 a medias | 1.601 → 1.435. Salieron las reglas de acceso, las imágenes (245 líneas), las fechas, los valores por defecto y los campos actualizables. `create` 234 → 182 y `update` 166 → 131. Falta `findAllPaginated` (145) y, sobre todo, los **7 repositorios inyectados**: mientras sigan ahí, el archivo no baja de 250–300 por mucho que se troceen los métodos. |
 
 **Requisito previo, no negociable:** cobertura de pruebas sobre el
 comportamiento actual *antes* de mover nada. Lección 2 de la Fase 0.
