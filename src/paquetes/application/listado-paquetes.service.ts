@@ -3,7 +3,11 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Paquete } from '../entidades/paquete.entity';
 import { PaqueteListDto } from '../dto/paquete-list.dto';
-import { PaginatedResponse } from '../dto/pagination.dto';
+import {
+  LIMITE_MAXIMO_POR_PAGINA,
+  MAXIMO_SIN_PAGINAR,
+  PaginatedResponse,
+} from '../dto/pagination.dto';
 import { PaquetesQueryDto } from '../dto/paquetes-query.dto';
 
 /**
@@ -145,6 +149,17 @@ export class ListadoPaquetesService {
     });
 
     const total = await qb.clone().distinct(true).getCount();
+
+    // El techo se comprueba aquí, entre contar y traer: la consulta de conteo ya
+    // se ha hecho, así que no cuesta una consulta extra, y cortar en este punto
+    // evita cargar las filas en memoria, que es justo lo que se quiere impedir.
+    if (noPagination && total > MAXIMO_SIN_PAGINAR) {
+      throw new BadRequestException(
+        `El listado tiene ${total} elementos y 'noPagination' admite hasta ` +
+          `${MAXIMO_SIN_PAGINAR}. Usa 'page' y 'limit' (máximo ` +
+          `${LIMITE_MAXIMO_POR_PAGINA} por página) o afina los filtros.`,
+      );
+    }
 
     const qbSelect = qb.select([
       'p.id',
