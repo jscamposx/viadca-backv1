@@ -1,4 +1,5 @@
 import * as ExcelJS from 'exceljs';
+import { aclararColor } from './formato';
 
 /**
  * Estilos y bordes de la plantilla de Excel.
@@ -97,7 +98,7 @@ export function estilos() {
         vertical: 'middle' as const,
         indent: 2,
       },
-      border: this.getModernBorders(),
+      border: bordesModernos(),
     },
 
     iconStyle: {
@@ -109,13 +110,13 @@ export function estilos() {
       fill: {
         type: 'pattern' as const,
         pattern: 'solid' as const,
-        fgColor: { argb: this.lightenColor(palette.secondary, 20) },
+        fgColor: { argb: aclararColor(palette.secondary, 20) },
       },
       alignment: {
         horizontal: 'center' as const,
         vertical: 'middle' as const,
       },
-      border: this.getModernBorders(),
+      border: bordesModernos(),
     },
 
     fieldLabelStyle: {
@@ -135,7 +136,7 @@ export function estilos() {
         vertical: 'middle' as const,
         indent: 1,
       },
-      border: this.getSubtleBorders(),
+      border: bordesSutiles(),
     },
 
     fieldValueStyle: {
@@ -156,7 +157,7 @@ export function estilos() {
         wrapText: true,
         indent: 1,
       },
-      border: this.getSubtleBorders(),
+      border: bordesSutiles(),
     },
 
     longTextStyle: {
@@ -177,7 +178,7 @@ export function estilos() {
         wrapText: true,
         indent: 1,
       },
-      border: this.getSubtleBorders(),
+      border: bordesSutiles(),
     },
 
     highlightStyle: {
@@ -198,7 +199,7 @@ export function estilos() {
         wrapText: true,
         indent: 1,
       },
-      border: this.getSubtleBorders(),
+      border: bordesSutiles(),
     },
 
     tableHeaderStyle: {
@@ -286,7 +287,7 @@ export function estilos() {
         horizontal: 'center' as const,
         vertical: 'middle' as const,
       },
-      border: this.getRoundedBorders(),
+      border: bordesRedondeados(),
     },
 
     badgeWarningStyle: {
@@ -299,13 +300,13 @@ export function estilos() {
       fill: {
         type: 'pattern' as const,
         pattern: 'solid' as const,
-        fgColor: { argb: this.lightenColor(palette.secondary, 15) },
+        fgColor: { argb: aclararColor(palette.secondary, 15) },
       },
       alignment: {
         horizontal: 'center' as const,
         vertical: 'middle' as const,
       },
-      border: this.getRoundedBorders(),
+      border: bordesRedondeados(),
     },
 
     timestampStyle: {
