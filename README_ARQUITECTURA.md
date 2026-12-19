@@ -66,7 +66,7 @@ estado tras la Fase 0.
 | Otros sobredimensionados | `usuarios.service.ts` (539), `email.service.ts` (449), `request-queue.service.ts` (416), `paquetes.controller.ts` (351), `mayoristas.service.ts` (329), `cleanup.service.ts` (297) | 504 · 451 · 416 · 333 · 358 · 340 | Prácticamente igual. No era el objetivo de la Fase 0. |
 | `app.module.ts` | 238 | **122** | Casi a la mitad: la config salió a `core/config` y la lista de entidades a `autoLoadEntities`. |
 | Entidades compartidas vs. locales | 8 en `src/entities/` + 1 en `paquetes/entidades/` | Igual | Sin límites de agregado. |
-| Acceso directo a repositorios ajenos | `PaquetesModule` (7), `CleanupModule` (4), `UsuariosModule` (2), `MayoristasModule` (2), `PdfModule` (1) | Igual | Encapsulación entre módulos aún rota. |
+| Acceso directo a repositorios ajenos | `PaquetesModule` (7), `CleanupModule` (4), `UsuariosModule` (2), `MayoristasModule` (2), `PdfModule` (1) | **`PaquetesService` 7 → 1** (solo el suyo), `PdfModule` 1 → **0**, `MayoristasService` y `ContactoService` → **0** | Fases 3 y 4. Quedan `CleanupModule` (4) y `UsuariosModule` (2). |
 | Instancias de `CacheModule.register` | **6** | **1** | Una sola caché global, TTL en milisegundos. |
 | Llamadas a `console.*` en `src/` | **70** | **0** en código de aplicación (20 en scripts de terminal, donde son la interfaz) | Incluía volcados de payload y trazas de autorización con `userId`. |
 | Accesos a `process.env` | **8** archivos | **1** (`app.module.ts`, para `envFilePath`: se necesita antes de que exista la config) | Centralizado y validado con zod. |

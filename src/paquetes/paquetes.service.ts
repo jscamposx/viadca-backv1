@@ -28,6 +28,8 @@ import { PaquetesQueryDto } from './dto/paquetes-query.dto';
 import { StoragePort } from '@shared/ports/storage.port';
 import { ImagenesPaqueteService } from './application/imagenes-paquete.service';
 import { puedeAcceder } from './domain/acceso-paquete';
+import { PaquetePartesPort } from './domain/paquete-partes.port';
+import { ReferenciasExternasPort } from './domain/referencias-externas.port';
 import { aplicarCamposActualizables } from './domain/campos-actualizables';
 import { leerRangoDeFechas } from './domain/fechas-paquete';
 import { conValoresPorDefecto } from './domain/valores-por-defecto';
@@ -48,21 +50,14 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
   constructor(
     @InjectRepository(Paquete)
     private readonly paqueteRepository: Repository<Paquete>,
-    @InjectRepository(Mayoristas)
-    private readonly mayoristaRepository: Repository<Mayoristas>,
-    @InjectRepository(Hotel)
-    private readonly hotelRepository: Repository<Hotel>,
-    @InjectRepository(Imagen)
-    private readonly imagenRepository: Repository<Imagen>,
-    @InjectRepository(Itinerario)
-    private readonly itinerarioRepository: Repository<Itinerario>,
-    @InjectRepository(Destino)
-    private readonly destinoRepository: Repository<Destino>,
-    @InjectRepository(Usuario)
-    private readonly usuarioRepository: Repository<Usuario>,
     private readonly storage: StoragePort,
     private readonly notificacionService: PaquetesNotificacionService,
     private readonly imagenes: ImagenesPaqueteService,
+    // Las partes del agregado (hotel, imágenes, itinerarios, destinos) y las
+    // referencias a otros módulos pasan por puertos. Antes eran seis
+    // `Repository<T>` inyectados aquí para diez llamadas en total.
+    private readonly partes: PaquetePartesPort,
+    private readonly referencias: ReferenciasExternasPort,
     private readonly dataSource: DataSource,
     @Inject(CACHE_MANAGER) private readonly cache: Cache,
   ) {
@@ -281,7 +276,7 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
             ? await this.imagenes.procesarVarias(hotelDto.imagenes, 'hoteles')
             : [];
 
-          paquete.hotel = this.hotelRepository.create({
+          paquete.hotel = this.partes.nuevoHotel({
             ...hotelDto,
             imagenes: hotelImagenes,
           });
@@ -309,15 +304,8 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
       // Manejar usuarios autorizados para paquetes privados
       if (usuariosAutorizadosIds && usuariosAutorizadosIds.length > 0) {
         try {
-          const usuarios = await this.usuarioRepository.find({
-            where: { id: In(usuariosAutorizadosIds) },
-          });
-
-          if (usuarios.length !== usuariosAutorizadosIds.length) {
-            this.logger.warn('Algunos usuarios autorizados no existen');
-          }
-
-          paquete.usuariosAutorizados = usuarios;
+          paquete.usuariosAutorizados =
+            await this.referencias.buscarUsuariosPorIds(usuariosAutorizadosIds);
         } catch (error) {
           this.logger.error('Error cargando usuarios autorizados', error);
           throw new BadRequestException(
@@ -399,8 +387,8 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
     const paquete = await this.findOne(paqueteId);
     const procesada = await this.imagenes.procesarUna(dto, 'paquetes');
 
-    return this.imagenRepository.save(
-      this.imagenRepository.create({ ...procesada, paquete }),
+    return this.partes.guardarImagen(
+      this.partes.nuevaImagen({ ...procesada, paquete }),
     );
   }
 
@@ -703,7 +691,7 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
     if ('hotel' in updatePaqueteDto) {
       if (hotelData === null) {
         if (paquete.hotel) {
-          await this.hotelRepository.remove(paquete.hotel);
+          await this.partes.eliminarHotel(paquete.hotel);
           paquete.hotel = null;
         }
       } else if (hotelData) {
@@ -722,13 +710,13 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
     }
     if (itinerario_texto !== undefined) {
       if (paquete.itinerarios?.length > 0) {
-        await this.itinerarioRepository.remove(paquete.itinerarios);
+        await this.partes.eliminarItinerarios(paquete.itinerarios);
       }
       paquete.itinerarios = this.parseItinerario(itinerario_texto);
     }
     if (destinosDto) {
       if (paquete.destinos?.length > 0) {
-        await this.destinoRepository.remove(paquete.destinos);
+        await this.partes.eliminarDestinos(paquete.destinos);
       }
 
       paquete.destinos = await this.processDestinosAsync(destinosDto);
@@ -742,10 +730,8 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
     // Actualizar usuarios autorizados
     if (usuariosAutorizadosIds !== undefined) {
       if (usuariosAutorizadosIds.length > 0) {
-        const usuarios = await this.usuarioRepository.find({
-          where: { id: In(usuariosAutorizadosIds) },
-        });
-        paquete.usuariosAutorizados = usuarios;
+        paquete.usuariosAutorizados =
+          await this.referencias.buscarUsuariosPorIds(usuariosAutorizadosIds);
       } else {
         paquete.usuariosAutorizados = [];
       }
@@ -960,15 +946,11 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
     }
   }
 
-  private async findMayoristasByIds(ids: string[]): Promise<Mayoristas[]> {
-    if (!ids || ids.length === 0) return [];
-    const mayoristas = await this.mayoristaRepository.findBy({ id: In(ids) });
-    if (mayoristas.length !== ids.length) {
-      throw new NotFoundException(
-        'Uno o más mayoristas no fueron encontrados.',
-      );
-    }
-    return mayoristas;
+  private findMayoristasByIds(ids: string[]): Promise<Mayoristas[]> {
+    // La comprobación de que existen todos se fue con la consulta, a
+    // `infrastructure/typeorm-referencias-externas`: es parte de resolver la
+    // referencia, no del caso de uso.
+    return this.referencias.buscarMayoristasPorIds(ids);
   }
 
   private parseItinerario(itinerario_texto: string): Itinerario[] {
@@ -1015,7 +997,7 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
     hotelData: UpdateHotelDto,
   ): Promise<Hotel> {
     const { imagenes: imagenesDto, ...hotelDetails } = hotelData;
-    const hotel = hotelExistente || this.hotelRepository.create();
+    const hotel = hotelExistente || this.partes.nuevoHotel();
     Object.assign(hotel, hotelDetails);
 
     if (imagenesDto) {

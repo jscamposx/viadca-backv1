@@ -18,6 +18,10 @@ import { ExcelModule } from '../excel/excel.module';
 import { PdfModule } from '../pdf/pdf.module';
 import { AuthModule } from '../auth/auth.module';
 import { NotificacionesModule } from '../notificaciones/notificaciones.module';
+import { PaquetePartesPort } from './domain/paquete-partes.port';
+import { ReferenciasExternasPort } from './domain/referencias-externas.port';
+import { TypeormPaquetePartesRepository } from './infrastructure/typeorm-paquete-partes.repository';
+import { TypeormReferenciasExternasRepository } from './infrastructure/typeorm-referencias-externas.repository';
 
 @Module({
   imports: [
@@ -40,6 +44,14 @@ import { NotificacionesModule } from '../notificaciones/notificaciones.module';
     PaquetesService,
     ImagenesPaqueteService,
     PaquetesNotificacionService,
+    // `forFeature` sigue registrando las seis entidades porque son los
+    // repositorios que usan estas dos implementaciones. La diferencia es que
+    // ahora los conocen ellas y no los casos de uso.
+    { provide: PaquetePartesPort, useClass: TypeormPaquetePartesRepository },
+    {
+      provide: ReferenciasExternasPort,
+      useClass: TypeormReferenciasExternasRepository,
+    },
   ],
 })
 export class PaquetesModule {}
