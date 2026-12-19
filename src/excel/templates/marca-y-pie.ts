@@ -4,9 +4,7 @@ import * as path from 'path';
 import { Logger } from '@nestjs/common';
 import { Paquete } from '../../paquetes/entidades/paquete.entity';
 import { estilos, PALETA } from './estilos';
-import {
-  formatearPrecio,
-} from './formato';
+import { formatearPrecio } from './formato';
 import { DEFAULT_CONTACT as CONTACTO, LOGO_CONFIG } from './marca';
 
 const logger = new Logger('ExcelMarcaYPie');

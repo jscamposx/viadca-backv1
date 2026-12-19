@@ -63,7 +63,6 @@ export function addInfoCard(
   isHighlight: boolean = false,
 ): number {
   const styles = estilos();
-  const palette = PALETA;
 
   // Columna de icono con fondo más suave
   hoja.getCell(`A${fila}`).value = '';
@@ -116,7 +115,6 @@ export function addInfoCardWithLink(
   hyperlink: string,
 ): number {
   const styles = estilos();
-  const palette = PALETA;
 
   // Columna A con el mismo fondo que las demás celdas (sin el accent azul)
   hoja.getCell(`A${fila}`).value = '';

@@ -1,4 +1,3 @@
-import * as ExcelJS from 'exceljs';
 import { aclararColor } from './formato';
 
 /**
