@@ -1,5 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { EmailService } from '../usuarios/services/email.service';
+import { EmailService } from '../notificaciones/email.service';
 import { Usuario } from '../entities/usuario.entity';
 import { Paquete } from './entidades/paquete.entity';
 import { generarEmailAccesoPaquete } from './templates/paquete-acceso.template';
@@ -18,32 +18,39 @@ export class PaquetesNotificacionService {
   /**
    * Envía notificación de acceso a un usuario
    */
-  async notificarAccesoUsuario(usuario: Usuario, paquete: Paquete): Promise<void> {
+  async notificarAccesoUsuario(
+    usuario: Usuario,
+    paquete: Paquete,
+  ): Promise<void> {
     try {
       // Origen del frontend (el primero de FRONTEND_URL, que admite lista)
-      const frontendUrl = this.configService.get<AppConfig>('app')!.primaryOrigin;
+      const frontendUrl =
+        this.configService.get<AppConfig>('app')!.primaryOrigin;
       if (!frontendUrl) {
         throw new Error('❌ Variable de entorno FRONTEND_URL no configurada');
       }
 
       // Preparar destinos como string
-      const destinosStr = paquete.destinos
-        ?.sort((a, b) => a.orden - b.orden)
-        .map((d: any) => `${d.ciudad}, ${d.pais}`)
-        .join(' • ') || 'Múltiples destinos';
+      const destinosStr =
+        paquete.destinos
+          ?.sort((a, b) => a.orden - b.orden)
+          .map((d: any) => `${d.ciudad}, ${d.pais}`)
+          .join(' • ') || 'Múltiples destinos';
 
       // Obtener primera imagen
-      const imagenes = paquete.imagenes?.sort((a, b) => a.orden - b.orden) || [];
-      const primeraImagen = imagenes[0]?.contenido || imagenes[0]?.cloudinary_url;
+      const imagenes =
+        paquete.imagenes?.sort((a, b) => a.orden - b.orden) || [];
+      const primeraImagen =
+        imagenes[0]?.contenido || imagenes[0]?.cloudinary_url;
 
       // Formatear fechas
       const formatDate = (date: Date | string | null | undefined) => {
         if (!date) return undefined;
         const d = new Date(date);
-        return d.toLocaleDateString('es-MX', { 
-          day: '2-digit', 
-          month: 'short', 
-          year: 'numeric' 
+        return d.toLocaleDateString('es-MX', {
+          day: '2-digit',
+          month: 'short',
+          year: 'numeric',
         });
       };
 
@@ -88,12 +95,12 @@ export class PaquetesNotificacionService {
     usuarios: Usuario[],
     paquete: Paquete,
   ): Promise<void> {
-    const promises = usuarios.map(usuario =>
+    const promises = usuarios.map((usuario) =>
       this.notificarAccesoUsuario(usuario, paquete),
     );
 
     await Promise.allSettled(promises);
-    
+
     this.logger.log(
       `📧 Enviadas ${usuarios.length} notificaciones para paquete "${paquete.titulo}"`,
     );
@@ -106,7 +113,7 @@ export class PaquetesNotificacionService {
     usuariosAnteriores: Usuario[],
     usuariosNuevos: Usuario[],
   ): Usuario[] {
-    const idsAnteriores = new Set(usuariosAnteriores.map(u => u.id));
-    return usuariosNuevos.filter(u => !idsAnteriores.has(u.id));
+    const idsAnteriores = new Set(usuariosAnteriores.map((u) => u.id));
+    return usuariosNuevos.filter((u) => !idsAnteriores.has(u.id));
   }
 }

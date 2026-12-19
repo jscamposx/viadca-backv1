@@ -12,7 +12,9 @@ export interface PaqueteAccesoEmailData {
   frontendUrl: string; // URL del frontend para ver el paquete
 }
 
-export function generarEmailAccesoPaquete(data: PaqueteAccesoEmailData): string {
+export function generarEmailAccesoPaquete(
+  data: PaqueteAccesoEmailData,
+): string {
   const {
     nombreUsuario,
     tituloPaquete,
@@ -69,13 +71,17 @@ export function generarEmailAccesoPaquete(data: PaqueteAccesoEmailData): string 
           </tr>
 
           <!-- Imagen del Paquete -->
-          ${primeraImagen ? `
+          ${
+            primeraImagen
+              ? `
           <tr>
             <td style="padding: 0 30px;">
               <img src="${primeraImagen}" alt="${tituloPaquete}" style="width: 100%; max-width: 540px; height: 300px; object-fit: cover; border-radius: 8px; display: block;" />
             </td>
           </tr>
-          ` : ''}
+          `
+              : ''
+          }
 
           <!-- Detalles del Paquete -->
           <tr>
@@ -98,7 +104,9 @@ export function generarEmailAccesoPaquete(data: PaqueteAccesoEmailData): string 
                       </p>
                     </div>
                     
-                    ${fechaInicio && fechaFin ? `
+                    ${
+                      fechaInicio && fechaFin
+                        ? `
                     <div>
                       <p style="margin: 0; color: #999999; font-size: 12px; text-transform: uppercase; letter-spacing: 0.5px;">
                         📅 Fechas
@@ -107,7 +115,9 @@ export function generarEmailAccesoPaquete(data: PaqueteAccesoEmailData): string 
                         ${fechaInicio} - ${fechaFin}
                       </p>
                     </div>
-                    ` : ''}
+                    `
+                        : ''
+                    }
                   </td>
                   
                   <td width="50%" style="padding: 10px; vertical-align: top;">

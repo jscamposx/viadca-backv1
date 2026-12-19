@@ -1,4 +1,10 @@
-import { IsString, IsNotEmpty, IsNumber, MaxLength, IsOptional } from 'class-validator';
+import {
+  IsString,
+  IsNotEmpty,
+  IsNumber,
+  MaxLength,
+  IsOptional,
+} from 'class-validator';
 import {
   IsNoSQLInjection,
   IsCleanText,

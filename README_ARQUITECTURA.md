@@ -66,7 +66,7 @@ estado tras la Fase 0.
 | Otros sobredimensionados | `usuarios.service.ts` (539), `email.service.ts` (449), `request-queue.service.ts` (416), `paquetes.controller.ts` (351), `mayoristas.service.ts` (329), `cleanup.service.ts` (297) | 504 · 451 · 416 · 333 · 358 · 340 | Prácticamente igual. No era el objetivo de la Fase 0. |
 | `app.module.ts` | 238 | **122** | Casi a la mitad: la config salió a `core/config` y la lista de entidades a `autoLoadEntities`. |
 | Entidades compartidas vs. locales | 8 en `src/entities/` + 1 en `paquetes/entidades/` | Igual | Sin límites de agregado. |
-| Acceso directo a repositorios ajenos | `PaquetesModule` (7), `CleanupModule` (4), `UsuariosModule` (2), `MayoristasModule` (2), `PdfModule` (1) | Igual | Encapsulación entre módulos aún rota. |
+| Acceso directo a repositorios ajenos | `PaquetesModule` (7), `CleanupModule` (4), `UsuariosModule` (2), `MayoristasModule` (2), `PdfModule` (1) | **`PaquetesService` 7 → 1** (solo el suyo), `PdfModule` 1 → **0**, `MayoristasService` y `ContactoService` → **0** | Fases 3 y 4. Quedan `CleanupModule` (4) y `UsuariosModule` (2). |
 | Instancias de `CacheModule.register` | **6** | **1** | Una sola caché global, TTL en milisegundos. |
 | Llamadas a `console.*` en `src/` | **70** | **0** en código de aplicación (20 en scripts de terminal, donde son la interfaz) | Incluía volcados de payload y trazas de autorización con `userId`. |
 | Accesos a `process.env` | **8** archivos | **1** (`app.module.ts`, para `envFilePath`: se necesita antes de que exista la config) | Centralizado y validado con zod. |
@@ -1108,18 +1108,104 @@ contrato HTTP no cambia (mismas rutas, mismo JSON).
 La fase cara: `paquetes` (1,601 líneas), `usuarios`, la plantilla de Excel
 (1,767) y el PDF.
 
-| Acción | Detalle |
-| --- | --- |
-| Separar `users` de `auth` | Rompe el import circular. |
-| Descomponer `paquetes.service.ts` | Casos de uso + entidad de dominio `TravelPackage` + repositorio TypeORM. |
-| Dividir `paquete-excel.template.ts` | Builders por sección. |
-| Desacoplar `PdfService` | Hoy inyecta `Repository<Paquete>` directamente. |
+| Acción | Estado | Detalle |
+| --- | --- | --- |
+| Separar `users` de `auth` | ✅ hecho | Se adelantó a la Fase 3, junto con `mayoristas` y `contacto` en cuatro capas. No había import circular: el acoplamiento era que cinco módulos importaban `UsuariosModule` solo por los guards. |
+| Desacoplar `PdfService` | ✅ hecho | Ya no inyecta `Repository<Paquete>`: recibe el paquete cargado. `PdfModule` dejó de registrar `TypeOrmModule`. |
+| Dividir `paquete-excel.template.ts` | ✅ hecho | **1.767 → 203**, en ocho módulos: estilos (354), hoja de detalles (363), cabecera y pie (327), primitivas de dibujo (205), secciones de contenido (185), formateo (165), el libro (158) y marca (60). Con la salida intacta: las cinco instantáneas pasaron sin tocarlas en los cinco cortes. |
+| Descomponer `paquetes.service.ts` | ✅ hecho | **1.601 → 191.** Primero salieron las reglas de acceso, las imágenes, las fechas, los valores por defecto y los campos actualizables; luego los 7 repositorios se fueron tras dos puertos. Eso lo dejó en 1.416, y ahí se acabó lo que da de sí extraer: el resto era coordinación. El último paso fue partirlo en un caso de uso por archivo, siguiendo la costura que ya marcaban los dos controladores. De paso se fueron 114 líneas de código muerto (`remove`, `findAllPaquetes`, `removeImage`), que ya lo estaba en `main`. |
 
 **Requisito previo, no negociable:** cobertura de pruebas sobre el
 comportamiento actual *antes* de mover nada. Lección 2 de la Fase 0.
 
+**Y en esta fase se incumplió, con consecuencias.** La plantilla de Excel se
+troceó una primera vez sin una sola prueba encima. Al convertir los métodos de
+estilos en funciones sueltas quedaron **diez llamadas diciendo `this.`**, que en
+una función suelta es `undefined`: durante cinco commits, **cualquier
+exportación a Excel lanzaba un TypeError**. Pasó por dos agujeros a la vez:
+`noImplicitThis` está apagado, así que `tsc` no dijo nada, y las 281 pruebas que
+había no tocaban ese camino. El typecheck y el build limpios eran ciertos y aun
+así no significaban que el Excel funcionara.
+
+Lo encontró el arnés de caracterización en cuanto se escribió, que es justo lo
+que el requisito previo pedía desde el principio. La moraleja no es «escribir
+más pruebas»: es que **un refactor sin pruebas de su salida no es verificable**,
+por mecánico que parezca el cambio.
+
 **Criterio de éxito:** archivos por debajo de 250–300 líneas; cero imports
 circulares; más del 70 % de cobertura en `domain/` y `application/`.
+
+**Cómo quedó `paquetes` al cerrar la descomposición** (1.601 líneas en un
+archivo → 1.787 repartidas en nueve, más 518 de reglas puras en ocho archivos
+de `domain/`):
+
+| Archivo | Líneas | Qué hace |
+| --- | --- | --- |
+| `paquetes.service.ts` | 191 | Ciclo de vida: `softDelete`, `restore`, `hardDelete`, `createImage`. |
+| `application/crear-paquete.service.ts` | 230 | `create`, con su transacción. |
+| `application/actualizar-paquete.service.ts` | 177 | `update`. |
+| `application/listado-paquetes.service.ts` | 239 | `findAllPaginated` y sus dos listas blancas. |
+| `application/paquetes-consultas.service.ts` | 165 | El resto de consultas de administración. |
+| `application/paquetes-publico.service.ts` | 321 | El catálogo público. |
+| `application/ensamblaje-paquete.service.ts` | 166 | Lo que `create` y `update` comparten. |
+| `application/imagenes-paquete.service.ts` | 260 | Imágenes y Cloudinary. |
+| `application/cache-paquetes.service.ts` | 38 | Invalidación del listado público. |
+| `domain/` (8 archivos) | 518 | Reglas puras, sin Nest ni TypeORM. |
+
+**El patrón que acabó usándose en todo el módulo de Excel**, y que no era el
+previsto: cada función **recibe la fila en la que empieza y devuelve en cuál
+termina**. Lo natural parecía una clase dueña del cursor y la hoja, pero eso
+obligaba a reescribir los 184 sitios que tocaban `this.currentRow` y
+`this.worksheet`. El trato de la fila por parámetro salía casi gratis —15
+llamadas— y ya estaba en uso en la hoja de detalles. Cuando al final quedaban
+solo 65 sitios y la clase volvía a ser viable, ya no era la respuesta: habría
+metido un segundo patrón donde el módulo entero usaba uno.
+
+**Código muerto retirado en la fase: 334 líneas**, todas muertas ya en `main`. De
+`paquetes`: `remove` (82), `findAllPaquetes` (29), `removeImage` (3). Del Excel:
+`addClientInfo` (34), `getColorsByCategory` (23), `buildModernItinerario` (23),
+`addRichTextContent` (12), `addCustomDataValidation` (10), `addAdvancedMetadata`
+(8), `addSimpleChart` (7), `generatePDF` (3). Las dos secciones de Excel las
+destapó el linter al quedarse como imports sin usar tras extraerlas: **la hoja
+principal nunca ha pintado un itinerario ni los datos del cliente**. El
+itinerario sí sale, pero en la segunda hoja.
+
+Dos siguen por encima de 300: `paquetes-publico.service.ts` (321) y el
+controlador (359). El primero se partiría sacando `findAllForUser`; el segundo
+es un controlador, que es donde el criterio importa menos.
+
+**El corte no lo elegí yo: lo marcaban los controladores.** `PaquetesPublicController`
+usaba exactamente cinco métodos y `PaquetesController` los otros doce, y el
+grupo público resultó no llamar a ninguno de escritura. La separación ya existía
+de hecho; lo único que faltaba era que se notara en los archivos.
+
+**Lo que el compilador cazó al partirlo, y conviene no olvidar.** `PaquetesService`
+hereda de `SoftDeleteService`, que trae su propio `findOne` devolviendo
+`T | null`. El `findOne` de paquetes era un **override** que lanza 404. Al
+llevárselo al servicio de consultas, las llamadas pasaron a resolverse contra el
+del padre: un paquete inexistente habría devuelto `null` en vez de 404, sin que
+nada fallara. Lo salvó que el `null` rompía un tipo más abajo. Queda fijado en
+`test/paquetes-consultas.spec.ts`, y comprobado por mutación: al quitar el
+`throw`, tres de las cuatro pruebas fallan.
+
+**Lección de esta fase, y es la razón de que el requisito previo exista.**
+Dos «simplificaciones obvias» resultaron no serlo, y en ambos casos lo que lo
+demostró fue comparar las dos implementaciones por fuerza bruta **antes** de
+sustituir nada:
+
+- El ternario anidado de `prepareImagesForSave` parecía reducirse a «si no es
+  cloudinary, `null`». De 80 combinaciones de entrada, **32 difieren**: cuando
+  el valor existente es `''` o `undefined`, el original devuelve ese valor. Para
+  TypeORM `undefined` significa «no toques la columna» y `null` significa
+  «ponla a NULL», así que la simplificación habría empezado a escribir en la
+  base de datos donde antes no se escribía.
+- El recorte de canales de `lightenColor` sí resultó equivalente (0 de 64
+  combinaciones difieren), pero mi razonamiento sobre por qué lo era estaba
+  equivocado: creía que un hex inválido propagaría `NaN`, y lo que ocurre es que
+  los operadores de bits lo convierten en 0.
+
+En los dos casos la conclusión correcta salió de ejecutar el código, no de
+leerlo.
 
 ---
 

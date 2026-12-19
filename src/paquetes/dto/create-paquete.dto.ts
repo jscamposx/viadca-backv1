@@ -52,10 +52,22 @@ export class CreatePaqueteDto {
   @IsNumber({}, { message: 'La longitud del origen debe ser un número' })
   readonly origen_lng: number;
 
-  @IsDateString({}, { message: 'La fecha de inicio debe ser una fecha válida en formato YYYY-MM-DD' })
+  @IsDateString(
+    {},
+    {
+      message:
+        'La fecha de inicio debe ser una fecha válida en formato YYYY-MM-DD',
+    },
+  )
   readonly fecha_inicio: string;
 
-  @IsDateString({}, { message: 'La fecha de fin debe ser una fecha válida en formato YYYY-MM-DD' })
+  @IsDateString(
+    {},
+    {
+      message:
+        'La fecha de fin debe ser una fecha válida en formato YYYY-MM-DD',
+    },
+  )
   readonly fecha_fin: string;
 
   @IsOptional()

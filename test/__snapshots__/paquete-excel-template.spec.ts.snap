@@ -1,0 +1,589 @@
+// Jest Snapshot v1, https://goo.gl/fbAQLP
+
+exports[`PaqueteExcelTemplate (caracterización) contenido de las celdas fija las celdas combinadas, que es donde más duele un descuadre: combinadas 1`] = `
+[
+  {
+    "hoja": "Información del Paquete",
+    "rangos": [
+      "A10:D10",
+      "A11:D11",
+      "A12:D12",
+      "A13:D13",
+      "A1:D2",
+      "A44:D44",
+      "A45:D45",
+      "A46:D46",
+      "A48:D48",
+      "A49:D49",
+      "A4:D4",
+      "A6:D6",
+      "A8:D8",
+      "B15:D15",
+      "B31:D31",
+      "B36:D36",
+      "C16:D16",
+      "C17:D17",
+      "C18:D18",
+      "C19:D19",
+      "C20:D20",
+      "C21:D21",
+      "C22:D22",
+      "C23:D23",
+      "C24:D24",
+      "C25:D25",
+      "C26:D26",
+      "C27:D27",
+      "C28:D28",
+      "C29:D29",
+      "C37:D37",
+      "C38:D38",
+      "C39:D39",
+    ],
+  },
+  {
+    "hoja": "Detalles del Paquete",
+    "rangos": [],
+  },
+]
+`;
+
+exports[`PaqueteExcelTemplate (caracterización) contenido de las celdas fija los anchos de columna: anchos 1`] = `
+[
+  {
+    "anchos": [
+      7,
+      28,
+      62,
+      20,
+    ],
+    "hoja": "Información del Paquete",
+  },
+  {
+    "anchos": [
+      100,
+    ],
+    "hoja": "Detalles del Paquete",
+  },
+]
+`;
+
+exports[`PaqueteExcelTemplate (caracterización) contenido de las celdas fija todo el texto de la hoja principal: hoja-principal 1`] = `
+[
+  [
+    "A4",
+    "📞 999 242 3321  •  ✉️ viadca@zafirotours.mx  •  🌐 www.viadca.app",
+  ],
+  [
+    "B4",
+    "📞 999 242 3321  •  ✉️ viadca@zafirotours.mx  •  🌐 www.viadca.app",
+  ],
+  [
+    "C4",
+    "📞 999 242 3321  •  ✉️ viadca@zafirotours.mx  •  🌐 www.viadca.app",
+  ],
+  [
+    "D4",
+    "📞 999 242 3321  •  ✉️ viadca@zafirotours.mx  •  🌐 www.viadca.app",
+  ],
+  [
+    "A6",
+    "Cotización generada: lunes, 15 de junio de 2026 a las 10:30",
+  ],
+  [
+    "B6",
+    "Cotización generada: lunes, 15 de junio de 2026 a las 10:30",
+  ],
+  [
+    "C6",
+    "Cotización generada: lunes, 15 de junio de 2026 a las 10:30",
+  ],
+  [
+    "D6",
+    "Cotización generada: lunes, 15 de junio de 2026 a las 10:30",
+  ],
+  [
+    "A8",
+    "CANCÚN TODO INCLUIDO",
+  ],
+  [
+    "B8",
+    "CANCÚN TODO INCLUIDO",
+  ],
+  [
+    "C8",
+    "CANCÚN TODO INCLUIDO",
+  ],
+  [
+    "D8",
+    "CANCÚN TODO INCLUIDO",
+  ],
+  [
+    "A10",
+    "💼 RESUMEN DE COTIZACIÓN",
+  ],
+  [
+    "B10",
+    "💼 RESUMEN DE COTIZACIÓN",
+  ],
+  [
+    "C10",
+    "💼 RESUMEN DE COTIZACIÓN",
+  ],
+  [
+    "D10",
+    "💼 RESUMEN DE COTIZACIÓN",
+  ],
+  [
+    "A11",
+    "⏱️ Duración: 7 días  •  📍 Destino: Cancún, Q. Roo, México",
+  ],
+  [
+    "B11",
+    "⏱️ Duración: 7 días  •  📍 Destino: Cancún, Q. Roo, México",
+  ],
+  [
+    "C11",
+    "⏱️ Duración: 7 días  •  📍 Destino: Cancún, Q. Roo, México",
+  ],
+  [
+    "D11",
+    "⏱️ Duración: 7 días  •  📍 Destino: Cancún, Q. Roo, México",
+  ],
+  [
+    "A12",
+    "💰 PRECIO TOTAL: $25.000 MXN  🎁 Descuento: $2000 MXN",
+  ],
+  [
+    "B12",
+    "💰 PRECIO TOTAL: $25.000 MXN  🎁 Descuento: $2000 MXN",
+  ],
+  [
+    "C12",
+    "💰 PRECIO TOTAL: $25.000 MXN  🎁 Descuento: $2000 MXN",
+  ],
+  [
+    "D12",
+    "💰 PRECIO TOTAL: $25.000 MXN  🎁 Descuento: $2000 MXN",
+  ],
+  [
+    "A13",
+    "👥 2 personas  •  $12.500 MXN por persona",
+  ],
+  [
+    "B13",
+    "👥 2 personas  •  $12.500 MXN por persona",
+  ],
+  [
+    "C13",
+    "👥 2 personas  •  $12.500 MXN por persona",
+  ],
+  [
+    "D13",
+    "👥 2 personas  •  $12.500 MXN por persona",
+  ],
+  [
+    "B15",
+    "INFORMACIÓN GENERAL",
+  ],
+  [
+    "C15",
+    "INFORMACIÓN GENERAL",
+  ],
+  [
+    "D15",
+    "INFORMACIÓN GENERAL",
+  ],
+  [
+    "B16",
+    "Cliente",
+  ],
+  [
+    "C16",
+    "No especificado",
+  ],
+  [
+    "D16",
+    "No especificado",
+  ],
+  [
+    "B17",
+    "Título",
+  ],
+  [
+    "C17",
+    "Cancún Todo Incluido",
+  ],
+  [
+    "D17",
+    "Cancún Todo Incluido",
+  ],
+  [
+    "B18",
+    "Precio Total",
+  ],
+  [
+    "C18",
+    "$25.000 MXN",
+  ],
+  [
+    "D18",
+    "$25.000 MXN",
+  ],
+  [
+    "B19",
+    "Precio por Persona",
+  ],
+  [
+    "C19",
+    "$12.500 MXN",
+  ],
+  [
+    "D19",
+    "$12.500 MXN",
+  ],
+  [
+    "B20",
+    "Personas",
+  ],
+  [
+    "C20",
+    "2 personas",
+  ],
+  [
+    "D20",
+    "2 personas",
+  ],
+  [
+    "B21",
+    "Precio Vuelo",
+  ],
+  [
+    "C21",
+    "$8000 MXN",
+  ],
+  [
+    "D21",
+    "$8000 MXN",
+  ],
+  [
+    "B22",
+    "Precio Hospedaje",
+  ],
+  [
+    "C22",
+    "$12.000 MXN",
+  ],
+  [
+    "D22",
+    "$12.000 MXN",
+  ],
+  [
+    "B23",
+    "Descuento",
+  ],
+  [
+    "C23",
+    "$2000 MXN",
+  ],
+  [
+    "D23",
+    "$2000 MXN",
+  ],
+  [
+    "B24",
+    "Anticipo",
+  ],
+  [
+    "C24",
+    "$5000 MXN",
+  ],
+  [
+    "D24",
+    "$5000 MXN",
+  ],
+  [
+    "B25",
+    "Duración",
+  ],
+  [
+    "C25",
+    "7 días",
+  ],
+  [
+    "D25",
+    "7 días",
+  ],
+  [
+    "B26",
+    "Sitio Web",
+  ],
+  [
+    "C26",
+    "https://staging.viadca.test/paquetes/ABC12",
+  ],
+  [
+    "D26",
+    "https://staging.viadca.test/paquetes/ABC12",
+  ],
+  [
+    "B27",
+    "Origen",
+  ],
+  [
+    "C27",
+    "No especificado",
+  ],
+  [
+    "D27",
+    "No especificado",
+  ],
+  [
+    "B28",
+    "Fecha Inicio",
+  ],
+  [
+    "C28",
+    "1/3/2026",
+  ],
+  [
+    "D28",
+    "1/3/2026",
+  ],
+  [
+    "B29",
+    "Fecha Fin",
+  ],
+  [
+    "C29",
+    "8/3/2026",
+  ],
+  [
+    "D29",
+    "8/3/2026",
+  ],
+  [
+    "B31",
+    "DESTINOS DEL VIAJE",
+  ],
+  [
+    "C31",
+    "DESTINOS DEL VIAJE",
+  ],
+  [
+    "D31",
+    "DESTINOS DEL VIAJE",
+  ],
+  [
+    "A32",
+    "Orden",
+  ],
+  [
+    "B32",
+    "Destino",
+  ],
+  [
+    "A33",
+    "1",
+  ],
+  [
+    "B33",
+    "Cancún, Q. Roo, México",
+  ],
+  [
+    "A34",
+    "2",
+  ],
+  [
+    "B34",
+    "Playa del Carmen, Q. Roo, México",
+  ],
+  [
+    "B36",
+    "ALOJAMIENTO",
+  ],
+  [
+    "C36",
+    "ALOJAMIENTO",
+  ],
+  [
+    "D36",
+    "ALOJAMIENTO",
+  ],
+  [
+    "B37",
+    "Nombre del Hotel",
+  ],
+  [
+    "C37",
+    "Hotel Riu",
+  ],
+  [
+    "D37",
+    "Hotel Riu",
+  ],
+  [
+    "B38",
+    "Calificación",
+  ],
+  [
+    "C38",
+    "5/5 estrellas",
+  ],
+  [
+    "D38",
+    "5/5 estrellas",
+  ],
+  [
+    "B39",
+    "Total de Calificaciones",
+  ],
+  [
+    "C39",
+    "1200",
+  ],
+  [
+    "D39",
+    "1200",
+  ],
+  [
+    "A44",
+    "🎯 ¿Listo para reservar? Contáctanos hoy y asegura tu aventura",
+  ],
+  [
+    "B44",
+    "🎯 ¿Listo para reservar? Contáctanos hoy y asegura tu aventura",
+  ],
+  [
+    "C44",
+    "🎯 ¿Listo para reservar? Contáctanos hoy y asegura tu aventura",
+  ],
+  [
+    "D44",
+    "🎯 ¿Listo para reservar? Contáctanos hoy y asegura tu aventura",
+  ],
+  [
+    "A45",
+    "📞 999 242 3321  •  ✉️ viadca@zafirotours.mx  •  🌐 www.viadca.app",
+  ],
+  [
+    "B45",
+    "📞 999 242 3321  •  ✉️ viadca@zafirotours.mx  •  🌐 www.viadca.app",
+  ],
+  [
+    "C45",
+    "📞 999 242 3321  •  ✉️ viadca@zafirotours.mx  •  🌐 www.viadca.app",
+  ],
+  [
+    "D45",
+    "📞 999 242 3321  •  ✉️ viadca@zafirotours.mx  •  🌐 www.viadca.app",
+  ],
+  [
+    "A46",
+    "📍 Mascareñas #803, Durango Dgo, México. 34000, Durango, Mexico",
+  ],
+  [
+    "B46",
+    "📍 Mascareñas #803, Durango Dgo, México. 34000, Durango, Mexico",
+  ],
+  [
+    "C46",
+    "📍 Mascareñas #803, Durango Dgo, México. 34000, Durango, Mexico",
+  ],
+  [
+    "D46",
+    "📍 Mascareñas #803, Durango Dgo, México. 34000, Durango, Mexico",
+  ],
+  [
+    "A48",
+    "📋 Cotización válida por 15 días. Sujeto a disponibilidad y cambios en tarifas.",
+  ],
+  [
+    "B48",
+    "📋 Cotización válida por 15 días. Sujeto a disponibilidad y cambios en tarifas.",
+  ],
+  [
+    "C48",
+    "📋 Cotización válida por 15 días. Sujeto a disponibilidad y cambios en tarifas.",
+  ],
+  [
+    "D48",
+    "📋 Cotización válida por 15 días. Sujeto a disponibilidad y cambios en tarifas.",
+  ],
+  [
+    "A49",
+    "© 2025 Viadca - Expertos en crear experiencias inolvidables",
+  ],
+  [
+    "B49",
+    "© 2025 Viadca - Expertos en crear experiencias inolvidables",
+  ],
+  [
+    "C49",
+    "© 2025 Viadca - Expertos en crear experiencias inolvidables",
+  ],
+  [
+    "D49",
+    "© 2025 Viadca - Expertos en crear experiencias inolvidables",
+  ],
+]
+`;
+
+exports[`PaqueteExcelTemplate (caracterización) contenido de las celdas fija todo el texto del resto de hojas: hoja-Detalles del Paquete 1`] = `
+[
+  [
+    "A1",
+    "VIADCA - DETALLES DEL PAQUETE",
+  ],
+  [
+    "A3",
+    "Cliente: Ana",
+  ],
+  [
+    "A5",
+    "Paquete: Cancún Todo Incluido",
+  ],
+  [
+    "A8",
+    "NOTAS IMPORTANTES",
+  ],
+  [
+    "A9",
+    "Incluye traslados",
+  ],
+  [
+    "A12",
+    "ITINERARIO DETALLADO",
+  ],
+  [
+    "A13",
+    "Día 1",
+  ],
+  [
+    "A14",
+    "Llegada y check-in",
+  ],
+  [
+    "A16",
+    "Día 2",
+  ],
+  [
+    "A17",
+    "Tour a Isla Mujeres",
+  ],
+  [
+    "A21",
+    "📞 999 242 3321  •  ✉️ viadca@zafirotours.mx  •  🌐 www.viadca.app",
+  ],
+  [
+    "A22",
+    "© 2025 Viadca - Expertos en crear experiencias inolvidables",
+  ],
+]
+`;
+
+exports[`PaqueteExcelTemplate (caracterización) estructura del libro crea exactamente las hojas que crea hoy: hojas 1`] = `
+[
+  "Información del Paquete",
+  "Detalles del Paquete",
+]
+`;

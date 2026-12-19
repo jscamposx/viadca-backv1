@@ -37,6 +37,9 @@ const esquemaBase = z.object({
 
   // Autenticación
   JWT_SECRET: z.string().min(1, 'JWT_SECRET es obligatorio'),
+  // Antes estaba fijo en el código. El valor por defecto es el mismo que había,
+  // así que configurarlo no cambia el comportamiento de nadie.
+  JWT_EXPIRES_IN: z.string().min(1).default('24h'),
 
   // Frontend
   FRONTEND_URL: z.string().optional(),

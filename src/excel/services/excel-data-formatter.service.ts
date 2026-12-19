@@ -58,11 +58,17 @@ export class ExcelDataFormatterService {
         : null,
       // Precio vuelo solo si tiene valor
       paquete.precio_vuelo && paquete.precio_vuelo > 0
-        ? [this.config.texts.labels.flightPrice, this.formatPrice(paquete.precio_vuelo)]
+        ? [
+            this.config.texts.labels.flightPrice,
+            this.formatPrice(paquete.precio_vuelo),
+          ]
         : null,
       // Precio hospedaje solo si tiene valor
       paquete.precio_hospedaje && paquete.precio_hospedaje > 0
-        ? [this.config.texts.labels.lodgingPrice, this.formatPrice(paquete.precio_hospedaje)]
+        ? [
+            this.config.texts.labels.lodgingPrice,
+            this.formatPrice(paquete.precio_hospedaje),
+          ]
         : null,
       // Descuento solo si es mayor a 0
       paquete.descuento && paquete.descuento > 0

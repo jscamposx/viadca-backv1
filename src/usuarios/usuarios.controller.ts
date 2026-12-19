@@ -19,7 +19,7 @@ import {
   ResetPasswordDto,
   VerifyEmailDto,
 } from './dto/auth.dto';
-import { AuthGuard } from './guards/auth.guard';
+import { AuthGuard } from '../auth/guards/auth.guard';
 import { User } from './decorators/user.decorator';
 import { Throttle } from '@nestjs/throttler';
 import { ConfigService } from '@nestjs/config';
