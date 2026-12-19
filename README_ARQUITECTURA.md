@@ -1113,13 +1113,48 @@ La fase cara: `paquetes` (1,601 líneas), `usuarios`, la plantilla de Excel
 | Separar `users` de `auth` | ✅ hecho | Se adelantó a la Fase 3, junto con `mayoristas` y `contacto` en cuatro capas. No había import circular: el acoplamiento era que cinco módulos importaban `UsuariosModule` solo por los guards. |
 | Desacoplar `PdfService` | ✅ hecho | Ya no inyecta `Repository<Paquete>`: recibe el paquete cargado. `PdfModule` dejó de registrar `TypeOrmModule`. |
 | Dividir `paquete-excel.template.ts` | 🚧 a medias | 1.767 → 1.376. Salieron la paleta, los estilos (316 líneas de datos) y el formateo (puro, con 38 pruebas). Faltan los builders por sección. |
-| Descomponer `paquetes.service.ts` | 🚧 a medias | 1.601 → 1.435. Salieron las reglas de acceso, las imágenes (245 líneas), las fechas, los valores por defecto y los campos actualizables. `create` 234 → 182 y `update` 166 → 131. Falta `findAllPaginated` (145) y, sobre todo, los **7 repositorios inyectados**: mientras sigan ahí, el archivo no baja de 250–300 por mucho que se troceen los métodos. |
+| Descomponer `paquetes.service.ts` | ✅ hecho | **1.601 → 191.** Primero salieron las reglas de acceso, las imágenes, las fechas, los valores por defecto y los campos actualizables; luego los 7 repositorios se fueron tras dos puertos. Eso lo dejó en 1.416, y ahí se acabó lo que da de sí extraer: el resto era coordinación. El último paso fue partirlo en un caso de uso por archivo, siguiendo la costura que ya marcaban los dos controladores. De paso se fueron 114 líneas de código muerto (`remove`, `findAllPaquetes`, `removeImage`), que ya lo estaba en `main`. |
 
 **Requisito previo, no negociable:** cobertura de pruebas sobre el
 comportamiento actual *antes* de mover nada. Lección 2 de la Fase 0.
 
 **Criterio de éxito:** archivos por debajo de 250–300 líneas; cero imports
 circulares; más del 70 % de cobertura en `domain/` y `application/`.
+
+**Cómo quedó `paquetes` al cerrar la descomposición** (1.601 líneas en un
+archivo → 1.787 repartidas en nueve, más 518 de reglas puras en ocho archivos
+de `domain/`):
+
+| Archivo | Líneas | Qué hace |
+| --- | --- | --- |
+| `paquetes.service.ts` | 191 | Ciclo de vida: `softDelete`, `restore`, `hardDelete`, `createImage`. |
+| `application/crear-paquete.service.ts` | 230 | `create`, con su transacción. |
+| `application/actualizar-paquete.service.ts` | 177 | `update`. |
+| `application/listado-paquetes.service.ts` | 239 | `findAllPaginated` y sus dos listas blancas. |
+| `application/paquetes-consultas.service.ts` | 165 | El resto de consultas de administración. |
+| `application/paquetes-publico.service.ts` | 321 | El catálogo público. |
+| `application/ensamblaje-paquete.service.ts` | 166 | Lo que `create` y `update` comparten. |
+| `application/imagenes-paquete.service.ts` | 260 | Imágenes y Cloudinary. |
+| `application/cache-paquetes.service.ts` | 38 | Invalidación del listado público. |
+| `domain/` (8 archivos) | 518 | Reglas puras, sin Nest ni TypeORM. |
+
+Dos siguen por encima de 300: `paquetes-publico.service.ts` (321) y el
+controlador (359). El primero se partiría sacando `findAllForUser`; el segundo
+es un controlador, que es donde el criterio importa menos.
+
+**El corte no lo elegí yo: lo marcaban los controladores.** `PaquetesPublicController`
+usaba exactamente cinco métodos y `PaquetesController` los otros doce, y el
+grupo público resultó no llamar a ninguno de escritura. La separación ya existía
+de hecho; lo único que faltaba era que se notara en los archivos.
+
+**Lo que el compilador cazó al partirlo, y conviene no olvidar.** `PaquetesService`
+hereda de `SoftDeleteService`, que trae su propio `findOne` devolviendo
+`T | null`. El `findOne` de paquetes era un **override** que lanza 404. Al
+llevárselo al servicio de consultas, las llamadas pasaron a resolverse contra el
+del padre: un paquete inexistente habría devuelto `null` en vez de 404, sin que
+nada fallara. Lo salvó que el `null` rompía un tipo más abajo. Queda fijado en
+`test/paquetes-consultas.spec.ts`, y comprobado por mutación: al quitar el
+`throw`, tres de las cuatro pruebas fallan.
 
 **Lección de esta fase, y es la razón de que el requisito previo exista.**
 Dos «simplificaciones obvias» resultaron no serlo, y en ambos casos lo que lo

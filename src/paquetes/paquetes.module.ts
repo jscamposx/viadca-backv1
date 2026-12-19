@@ -7,6 +7,13 @@ import {
 } from './paquetes.controller';
 import { PaquetesService } from './paquetes.service';
 import { ImagenesPaqueteService } from './application/imagenes-paquete.service';
+import { PaquetesPublicoService } from './application/paquetes-publico.service';
+import { PaquetesConsultasService } from './application/paquetes-consultas.service';
+import { ListadoPaquetesService } from './application/listado-paquetes.service';
+import { EnsamblajePaqueteService } from './application/ensamblaje-paquete.service';
+import { CachePaquetesService } from './application/cache-paquetes.service';
+import { CrearPaqueteService } from './application/crear-paquete.service';
+import { ActualizarPaqueteService } from './application/actualizar-paquete.service';
 import { PaquetesNotificacionService } from './paquetes-notificacion.service';
 import { Destino } from '../entities/destino.entity';
 import { Imagen } from '../entities/imagen.entity';
@@ -42,6 +49,13 @@ import { TypeormReferenciasExternasRepository } from './infrastructure/typeorm-r
   controllers: [PaquetesController, PaquetesPublicController],
   providers: [
     PaquetesService,
+    PaquetesPublicoService,
+    PaquetesConsultasService,
+    ListadoPaquetesService,
+    EnsamblajePaqueteService,
+    CachePaquetesService,
+    CrearPaqueteService,
+    ActualizarPaqueteService,
     ImagenesPaqueteService,
     PaquetesNotificacionService,
     // `forFeature` sigue registrando las seis entidades porque son los

@@ -13,7 +13,6 @@ import {
   Req,
   Res,
   UseInterceptors,
-  Header,
   NotFoundException,
   ValidationPipe,
   UseGuards,
@@ -24,6 +23,11 @@ import {
 } from '@nestjs/common';
 import { Request, Response } from 'express';
 import { PaquetesService } from './paquetes.service';
+import { PaquetesPublicoService } from './application/paquetes-publico.service';
+import { PaquetesConsultasService } from './application/paquetes-consultas.service';
+import { ListadoPaquetesService } from './application/listado-paquetes.service';
+import { CrearPaqueteService } from './application/crear-paquete.service';
+import { ActualizarPaqueteService } from './application/actualizar-paquete.service';
 import { CreatePaqueteDto } from './dto/create-paquete.dto';
 import { UpdatePaqueteDto } from './dto/update-paquete.dto';
 import { CreateImagenDto } from './dto/create-imagen.dto';
@@ -41,7 +45,7 @@ import { CacheInterceptor, CacheKey, CacheTTL } from '@nestjs/cache-manager';
 export class PaquetesPublicController {
   private readonly logger = new Logger(PaquetesPublicController.name);
 
-  constructor(private readonly paquetesService: PaquetesService) {}
+  constructor(private readonly catalogo: PaquetesPublicoService) {}
 
   // Listado público simplificado para tarjetas (sin autenticación)
   @Get('/listado')
@@ -50,7 +54,7 @@ export class PaquetesPublicController {
   @CacheTTL(5 * 60 * 1000) // 5 minutos (el TTL va en milisegundos)
   @Throttle({ default: { limit: 100, ttl: 60_000 } })
   findAllPublicSimple() {
-    return this.paquetesService.findAllPublicSimple();
+    return this.catalogo.findAllPublicSimple();
   }
 
   /**
@@ -73,7 +77,7 @@ export class PaquetesPublicController {
       throw new UnauthorizedException('Usuario no autenticado correctamente');
     }
 
-    return this.paquetesService.findAllForUser(userId, userRole);
+    return this.catalogo.findAllForUser(userId, userRole);
   }
 
   @Get(':codigoUrl')
@@ -90,7 +94,7 @@ export class PaquetesPublicController {
     const userRole = user?.rol || user?.role;
 
     // Verificar si el usuario puede acceder a este paquete
-    const canAccess = await this.paquetesService.canUserAccessPaquete(
+    const canAccess = await this.catalogo.canUserAccessPaquete(
       codigoUrl,
       userId,
       userRole,
@@ -104,7 +108,7 @@ export class PaquetesPublicController {
       );
     }
 
-    return this.paquetesService.findOnePublicByCodigoUrl(codigoUrl);
+    return this.catalogo.findOnePublicByCodigoUrl(codigoUrl);
   }
 }
 
@@ -115,6 +119,10 @@ export class PaquetesController {
 
   constructor(
     private readonly paquetesService: PaquetesService,
+    private readonly consultas: PaquetesConsultasService,
+    private readonly listado: ListadoPaquetesService,
+    private readonly crear: CrearPaqueteService,
+    private readonly actualizar: ActualizarPaqueteService,
     private readonly excelService: ExcelService,
     private readonly pdfService: PdfService,
   ) {}
@@ -123,7 +131,7 @@ export class PaquetesController {
   @UseInterceptors(CacheInterceptor)
   @CacheTTL(30 * 1000) // 30 segundos
   getStats() {
-    return this.paquetesService.getPaquetesStats();
+    return this.consultas.getPaquetesStats();
   }
 
   @Post()
@@ -148,7 +156,7 @@ export class PaquetesController {
   ) {
     req.setTimeout(600000);
 
-    return this.paquetesService.create(createPaqueteDto);
+    return this.crear.create(createPaqueteDto);
   }
 
   @Post(':id/imagenes')
@@ -178,13 +186,13 @@ export class PaquetesController {
     )
     paginationDto: PaquetesQueryDto,
   ) {
-    return this.paquetesService.findAllPaginated(paginationDto);
+    return this.listado.findAllPaginated(paginationDto);
   }
 
   @Get(':id')
   // Caché removido
   async findOne(@Param('id', ParseUUIDPipe) id: string) {
-    const paquete = await this.paquetesService.findOne(id);
+    const paquete = await this.consultas.findOne(id);
 
     // Transformar usuariosAutorizados a usuariosAutorizadosIds para el frontend
     return {
@@ -214,7 +222,7 @@ export class PaquetesController {
   ) {
     req.setTimeout(600000);
 
-    return this.paquetesService.update(id, updatePaqueteDto);
+    return this.actualizar.update(id, updatePaqueteDto);
   }
 
   @Delete(':id')
@@ -254,7 +262,7 @@ export class PaquetesController {
   @SkipThrottle()
   // Devuelve SOLO los hoteles personalizados (isCustom=true) y datos mínimos del paquete
   async getCustomHotels() {
-    return this.paquetesService.findAllCustomHotelsFull();
+    return this.consultas.findAllCustomHotelsFull();
   }
 
   @Delete(':id/hard')
@@ -277,7 +285,7 @@ export class PaquetesController {
     @Query('cliente') clienteName?: string,
   ) {
     try {
-      const paquete = await this.paquetesService.findOne(id);
+      const paquete = await this.consultas.findOne(id);
 
       if (!paquete) {
         res.status(404).json({ message: 'Paquete no encontrado' });
@@ -324,7 +332,7 @@ export class PaquetesController {
     @Res() res: Response,
   ) {
     try {
-      const paquete = await this.paquetesService.obtenerParaCotizacion(id);
+      const paquete = await this.consultas.obtenerParaCotizacion(id);
       const pdfBuffer = await this.pdfService.generarCotizacionPDF(paquete);
 
       const fileName = `cotizacion_${id}_${new Date().toISOString().split('T')[0]}.pdf`;
