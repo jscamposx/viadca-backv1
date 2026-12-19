@@ -84,7 +84,9 @@ describe('PaquetesQueryDto a través del ValidationPipe real', () => {
     const todos = await transformar(VALORES_VALIDOS, PaquetesQueryDto);
     const declarados = Object.keys(todos);
 
-    const ausentes = FILTROS_DEL_SERVICIO.filter((f) => !declarados.includes(f));
+    const ausentes = FILTROS_DEL_SERVICIO.filter(
+      (f) => !declarados.includes(f),
+    );
     expect(ausentes).toEqual([]);
   });
 
@@ -101,7 +103,10 @@ describe('PaquetesQueryDto a través del ValidationPipe real', () => {
 
   it('no devuelve 400 por un parámetro de más (rompe-caché, utm_*)', async () => {
     await expect(
-      transformar({ _t: '1736899200000', utm_source: 'news' }, PaquetesQueryDto),
+      transformar(
+        { _t: '1736899200000', utm_source: 'news' },
+        PaquetesQueryDto,
+      ),
     ).resolves.toBeDefined();
   });
 
@@ -132,10 +137,7 @@ describe('PaquetesQueryDto a través del ValidationPipe real', () => {
   });
 
   it('normaliza sortOrder a mayúsculas', async () => {
-    const resultado = await transformar(
-      { sortOrder: 'asc' },
-      PaquetesQueryDto,
-    );
+    const resultado = await transformar({ sortOrder: 'asc' }, PaquetesQueryDto);
     expect(resultado.sortOrder).toBe('ASC');
   });
 
@@ -155,9 +157,9 @@ describe('PaquetesQueryDto a través del ValidationPipe real', () => {
     await expect(transformar({ page: '0' }, PaquetesQueryDto)).rejects.toThrow(
       BadRequestException,
     );
-    await expect(transformar({ limit: '-5' }, PaquetesQueryDto)).rejects.toThrow(
-      BadRequestException,
-    );
+    await expect(
+      transformar({ limit: '-5' }, PaquetesQueryDto),
+    ).rejects.toThrow(BadRequestException);
   });
 });
 

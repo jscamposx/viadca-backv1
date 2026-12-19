@@ -1,7 +1,7 @@
 export interface PaquetePublicListDto {
   codigoUrl: string;
   titulo: string;
-  destinos: Array<{ ciudad: string; estado?: string | null; pais: string }>;// "Roma, Italia" o lista de destinos
+  destinos: Array<{ ciudad: string; estado?: string | null; pais: string }>; // "Roma, Italia" o lista de destinos
   precio_total: number;
   moneda: string;
   duracion_dias: number;

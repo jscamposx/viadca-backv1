@@ -1,4 +1,11 @@
-import { Injectable, NotFoundException, InternalServerErrorException, Logger, BadRequestException, Inject } from '@nestjs/common';
+import {
+  Injectable,
+  NotFoundException,
+  InternalServerErrorException,
+  Logger,
+  BadRequestException,
+  Inject,
+} from '@nestjs/common';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import type { Cache } from 'cache-manager';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -21,6 +28,9 @@ import { PaquetesQueryDto } from './dto/paquetes-query.dto';
 import { StoragePort } from '@shared/ports/storage.port';
 import { ImagenesPaqueteService } from './application/imagenes-paquete.service';
 import { puedeAcceder } from './domain/acceso-paquete';
+import { aplicarCamposActualizables } from './domain/campos-actualizables';
+import { leerRangoDeFechas } from './domain/fechas-paquete';
+import { conValoresPorDefecto } from './domain/valores-por-defecto';
 import {
   normalizarTipoAcceso,
   notificaAAutorizados,
@@ -154,6 +164,42 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
     return columna;
   }
 
+  /**
+   * Un `codigoUrl` que no esté en uso.
+   *
+   * Antes esto era un bucle que generaba un código y lo consultaba, hasta diez
+   * veces, en serie: el mismo patrón que tenía la clave de mayoristas. Ahora se
+   * generan los diez candidatos de golpe y se consulta una vez.
+   *
+   * El código son 5 caracteres de un alfabeto de 62, así que hay unos 916
+   * millones de combinaciones: que los diez candidatos estén todos ocupados es
+   * prácticamente imposible, y por eso el caso se trata como error del servidor
+   * igual que antes, con el mismo mensaje.
+   */
+  private async generarCodigoUrlLibre(): Promise<string> {
+    const candidatos = Array.from({ length: 10 }, () => generarCodigo(5));
+
+    const ocupados = new Set(
+      (
+        await this.paqueteRepository.find({
+          withDeleted: true,
+          where: { codigoUrl: In(candidatos) },
+          select: { codigoUrl: true },
+        })
+      ).map((p) => p.codigoUrl),
+    );
+
+    const libre = candidatos.find((codigo) => !ocupados.has(codigo));
+
+    if (!libre) {
+      throw new InternalServerErrorException(
+        'No se pudo generar un código único para el paquete',
+      );
+    }
+
+    return libre;
+  }
+
   async create(createPaqueteDto: CreatePaqueteDto): Promise<Paquete> {
     this.logger.log(`Creando nuevo paquete: ${createPaqueteDto.titulo}`);
 
@@ -176,90 +222,24 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
         ...paqueteData
       } = createPaqueteDto;
 
-      // Validación de fechas - Crear en hora local (no UTC) para evitar cambio de día
-      const [year_inicio, month_inicio, day_inicio] = fecha_inicio.split('-').map(Number);
-      const [year_fin, month_fin, day_fin] = fecha_fin.split('-').map(Number);
-      
-      const inicio = new Date(year_inicio, month_inicio - 1, day_inicio);
-      const fin = new Date(year_fin, month_fin - 1, day_fin);
-      
-      if (isNaN(inicio.getTime()) || isNaN(fin.getTime())) {
-        throw new BadRequestException('Fechas inválidas');
-      }
-      
-      if (fin < inicio) {
-        throw new BadRequestException('La fecha de fin debe ser posterior a la fecha de inicio');
-      }
-
-      if (paqueteData.descuento === null || paqueteData.descuento === undefined) {
-        paqueteData.descuento = 0;
-      }
-
-      if (paqueteData.incluye === undefined) {
-        paqueteData.incluye = null;
-      }
-      if (paqueteData.no_incluye === undefined) {
-        paqueteData.no_incluye = null;
-      }
-      if (paqueteData.requisitos === undefined) {
-        paqueteData.requisitos = null;
-      }
-      if (paqueteData.anticipo === undefined) {
-        paqueteData.anticipo = null;
-      }
-      if (paqueteData.precio_vuelo === undefined) {
-        paqueteData.precio_vuelo = null;
-      }
-      if (paqueteData.precio_hospedaje === undefined) {
-        paqueteData.precio_hospedaje = null;
-      }
-      if (paqueteData.personas === undefined) {
-        (paqueteData as any).personas = null;
-      }
-      if (paqueteData.notas === undefined) {
-        paqueteData.notas = null;
-      }
-
-      // Moneda por defecto MXN
-      if (
-        !('moneda' in paqueteData) ||
-        paqueteData.moneda === undefined ||
-        paqueteData.moneda === null
-      ) {
-        (paqueteData as any).moneda = 'MXN' as MonedaPaquete;
-      }
-
-      const paquete = this.paqueteRepository.create(
-        paqueteData as unknown as Partial<Paquete>,
+      const { inicio, fin, duracionDias } = leerRangoDeFechas(
+        fecha_inicio,
+        fecha_fin,
       );
 
-      const diffTime = Math.abs(fin.getTime() - inicio.getTime());
-      paquete.duracion_dias = Math.ceil(diffTime / (1000 * 60 * 60 * 24)) + 1;
+      const datosConDefectos = conValoresPorDefecto(
+        paqueteData as unknown as Record<string, unknown>,
+      );
+
+      const paquete = this.paqueteRepository.create(
+        datosConDefectos as unknown as Partial<Paquete>,
+      );
+
+      paquete.duracion_dias = duracionDias;
       paquete.fecha_inicio = inicio;
       paquete.fecha_fin = fin;
 
-      // Generar código único
-      let codigoUrl: string = '';
-      let isCodeUnique = false;
-      let attempts = 0;
-      const maxAttempts = 10;
-
-      while (!isCodeUnique && attempts < maxAttempts) {
-        codigoUrl = generarCodigo(5);
-        const existingPaquete = await this.paqueteRepository.findOneBy({
-          codigoUrl,
-        });
-        if (!existingPaquete) {
-          isCodeUnique = true;
-        }
-        attempts++;
-      }
-
-      if (!isCodeUnique) {
-        throw new InternalServerErrorException('No se pudo generar un código único para el paquete');
-      }
-
-      paquete.codigoUrl = codigoUrl;
+      paquete.codigoUrl = await this.generarCodigoUrlLibre();
 
       if (mayoristasIds && mayoristasIds.length > 0) {
         try {
@@ -275,7 +255,9 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
           paquete.destinos = await this.processDestinosAsync(destinosDto);
         } catch (error) {
           this.logger.error('Error procesando destinos', error);
-          throw new InternalServerErrorException('Error al procesar los destinos del paquete');
+          throw new InternalServerErrorException(
+            'Error al procesar los destinos del paquete',
+          );
         }
       }
 
@@ -287,7 +269,9 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
           );
         } catch (error) {
           this.logger.error('Error subiendo imágenes del paquete', error);
-          throw new InternalServerErrorException('Error al subir las imágenes del paquete');
+          throw new InternalServerErrorException(
+            'Error al subir las imágenes del paquete',
+          );
         }
       }
 
@@ -303,7 +287,9 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
           });
         } catch (error) {
           this.logger.error('Error procesando hotel', error);
-          throw new InternalServerErrorException('Error al procesar el hotel del paquete');
+          throw new InternalServerErrorException(
+            'Error al procesar el hotel del paquete',
+          );
         }
       } else {
         paquete.hotel = null;
@@ -334,7 +320,9 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
           paquete.usuariosAutorizados = usuarios;
         } catch (error) {
           this.logger.error('Error cargando usuarios autorizados', error);
-          throw new BadRequestException('Error al verificar usuarios autorizados');
+          throw new BadRequestException(
+            'Error al verificar usuarios autorizados',
+          );
         }
       }
 
@@ -344,7 +332,9 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
       // Commit de la transacción
       await queryRunner.commitTransaction();
 
-      this.logger.log(`✅ Paquete creado exitosamente: ${paqueteGuardado.codigoUrl}`);
+      this.logger.log(
+        `✅ Paquete creado exitosamente: ${paqueteGuardado.codigoUrl}`,
+      );
 
       // A 'link-privado' no se notifica: cualquiera con la URL entra, así que
       // no hay acceso que conceder. La regla vive en domain/tipo-acceso.
@@ -360,7 +350,7 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
             paqueteGuardado.usuariosAutorizados,
             paqueteGuardado,
           )
-          .catch(err => {
+          .catch((err) => {
             this.logger.error('Error enviando notificaciones por email', err);
             // No fallar la creación del paquete si falla el email
           });
@@ -372,23 +362,26 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
     } catch (error) {
       // Rollback de la transacción en caso de error
       await queryRunner.rollbackTransaction();
-      
+
       this.logger.error('Error creando paquete', error);
-      
+
       // Re-lanzar errores específicos
-      if (error instanceof BadRequestException || 
-          error instanceof InternalServerErrorException) {
+      if (
+        error instanceof BadRequestException ||
+        error instanceof InternalServerErrorException
+      ) {
         throw error;
       }
-      
+
       // Error genérico
-      throw new InternalServerErrorException('Error al crear el paquete. Por favor, intenta nuevamente.');
+      throw new InternalServerErrorException(
+        'Error al crear el paquete. Por favor, intenta nuevamente.',
+      );
     } finally {
       // Liberar el queryRunner
       await queryRunner.release();
     }
   }
-
 
   /**
    * Las imágenes se gestionan en `ImagenesPaqueteService`. Estos dos métodos se
@@ -444,10 +437,10 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
   async findAllPaginated(
     paginationDto: PaquetesQueryDto,
   ): Promise<PaginatedResponse<PaqueteListDto>> {
-    const { 
-      page = 1, 
-      limit = 6, 
-      search, 
+    const {
+      page = 1,
+      limit = 6,
+      search,
       noPagination,
       sortBy = 'created_at',
       sortOrder = 'DESC',
@@ -473,7 +466,15 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
     // 🔥 APLICAR FILTROS DINÁMICOS
     // Excluir parámetros de control (page, limit, search, noPagination, sortBy, sortOrder)
     const filtrosAplicables = Object.entries(filtrosDinamicos).filter(
-      ([key]) => !['page', 'limit', 'search', 'noPagination', 'sortBy', 'sortOrder'].includes(key)
+      ([key]) =>
+        ![
+          'page',
+          'limit',
+          'search',
+          'noPagination',
+          'sortBy',
+          'sortOrder',
+        ].includes(key),
     );
 
     filtrosAplicables.forEach(([key, value], indice) => {
@@ -515,33 +516,33 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
 
     const total = await qb.clone().distinct(true).getCount();
 
-    const qbSelect = qb
-      .select([
-        'p.id',
-        'p.codigoUrl',
-        'p.titulo',
-        'p.activo',
-        'p.precio_total',
-        'p.personas',
-        'p.moneda',
-        'p.favorito',
-        'p.creadoEn',
-        'imagenes.id',
-        'imagenes.orden',
-        'imagenes.tipo',
-        'imagenes.contenido',
-        'imagenes.cloudinary_public_id',
-        'imagenes.cloudinary_url',
-        'mayoristas.id',
-        'mayoristas.nombre',
-        'mayoristas.tipo_producto',
-      ]);
+    const qbSelect = qb.select([
+      'p.id',
+      'p.codigoUrl',
+      'p.titulo',
+      'p.activo',
+      'p.precio_total',
+      'p.personas',
+      'p.moneda',
+      'p.favorito',
+      'p.creadoEn',
+      'imagenes.id',
+      'imagenes.orden',
+      'imagenes.tipo',
+      'imagenes.contenido',
+      'imagenes.cloudinary_public_id',
+      'imagenes.cloudinary_url',
+      'mayoristas.id',
+      'mayoristas.nombre',
+      'mayoristas.tipo_producto',
+    ]);
 
     // Aplicar ordenamiento dinámico
     const sortColumn = this.mapearCampoOrdenamiento(sortBy);
     // La dirección se normaliza aquí además del `@IsIn` del DTO: TypeORM la
     // interpola en el SQL tal cual.
-    const sortDirection = String(sortOrder).toUpperCase() === 'ASC' ? 'ASC' : 'DESC';
+    const sortDirection =
+      String(sortOrder).toUpperCase() === 'ASC' ? 'ASC' : 'DESC';
     qbSelect.orderBy(sortColumn, sortDirection);
 
     // Aplicar paginación solo si noPagination no está activo
@@ -669,68 +670,31 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
       ...paqueteDetails
     } = updatePaqueteDto;
 
-    if (
-      paqueteDetails.descuento === null ||
-      paqueteDetails.descuento === undefined
-    ) {
-      paqueteDetails.descuento = 0;
-    }
-
-    if ('incluye' in updatePaqueteDto) {
-      paqueteDetails.incluye = updatePaqueteDto.incluye;
-    }
-    if ('no_incluye' in updatePaqueteDto) {
-      paqueteDetails.no_incluye = updatePaqueteDto.no_incluye;
-    }
-    if ('requisitos' in updatePaqueteDto) {
-      paqueteDetails.requisitos = updatePaqueteDto.requisitos;
-    }
-    if ('anticipo' in updatePaqueteDto) {
-      paqueteDetails.anticipo = updatePaqueteDto.anticipo;
-    }
-    if ('precio_vuelo' in updatePaqueteDto) {
-      paqueteDetails.precio_vuelo = updatePaqueteDto.precio_vuelo ?? null;
-    }
-    if ('precio_hospedaje' in updatePaqueteDto) {
-      paqueteDetails.precio_hospedaje =
-        updatePaqueteDto.precio_hospedaje ?? null;
-    }
-    if ('personas' in updatePaqueteDto) {
-      (paqueteDetails as any).personas =
-        updatePaqueteDto.personas ?? null;
-    }
-    if ('notas' in updatePaqueteDto) {
-      paqueteDetails.notas = updatePaqueteDto.notas;
-    }
-    if ('moneda' in updatePaqueteDto && updatePaqueteDto.moneda) {
-      (paqueteDetails as any).moneda = updatePaqueteDto.moneda;
-    }
+    // En un PATCH, «no enviar notas» y «enviar notas: null» son cosas
+    // distintas, y por eso esto mira las claves presentes y no si el valor es
+    // undefined. La regla, y la asimetría que arrastra, están en
+    // `domain/campos-actualizables`.
+    const detalles = aplicarCamposActualizables({
+      cuerpo: updatePaqueteDto as unknown as Record<string, unknown>,
+      detalles: paqueteDetails as unknown as Record<string, unknown>,
+    });
 
     this.paqueteRepository.merge(
       paquete,
-      paqueteDetails as unknown as Partial<Paquete>,
+      detalles as unknown as Partial<Paquete>,
     );
 
-    // Actualizar fechas solo si se envían AMBAS
+    // Solo si se envían AMBAS. `permitirMismoDia: false` conserva la validación
+    // estricta que tenía este endpoint y que `create` no tiene: ver la nota en
+    // `domain/fechas-paquete`.
     if (fecha_inicio && fecha_fin) {
-      // Crear fechas en hora local (no UTC) para evitar cambio de día
-      const [year_inicio, month_inicio, day_inicio] = fecha_inicio.split('-').map(Number);
-      const [year_fin, month_fin, day_fin] = fecha_fin.split('-').map(Number);
-      
-      const inicio = new Date(year_inicio, month_inicio - 1, day_inicio);
-      const fin = new Date(year_fin, month_fin - 1, day_fin);
-      
-      // Validar que la fecha de fin sea mayor que la de inicio
-      if (fin <= inicio) {
-        throw new BadRequestException(
-          'La fecha de fin debe ser posterior a la fecha de inicio',
-        );
-      }
-      
-      const diffTime = Math.abs(fin.getTime() - inicio.getTime());
-      paquete.duracion_dias = Math.ceil(diffTime / (1000 * 60 * 60 * 24)) + 1;
-      paquete.fecha_inicio = inicio;
-      paquete.fecha_fin = fin;
+      const rango = leerRangoDeFechas(fecha_inicio, fecha_fin, {
+        permitirMismoDia: false,
+      });
+
+      paquete.duracion_dias = rango.duracionDias;
+      paquete.fecha_inicio = rango.inicio;
+      paquete.fecha_fin = rango.fin;
     }
 
     if (mayoristasIds) {
@@ -806,8 +770,11 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
         // Enviar notificaciones de forma asíncrona (no bloqueante)
         this.notificacionService
           .notificarAccesoMultiplesUsuarios(nuevosUsuarios, paqueteActualizado)
-          .catch(err =>
-            this.logger.error('Error enviando notificaciones a nuevos usuarios:', err),
+          .catch((err) =>
+            this.logger.error(
+              'Error enviando notificaciones a nuevos usuarios:',
+              err,
+            ),
           );
       }
     }
@@ -824,24 +791,33 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
       const paquete = await this.findOne(id);
 
       // Limpiar relación ManyToMany antes de eliminar
-      if (paquete.usuariosAutorizados && paquete.usuariosAutorizados.length > 0) {
-        this.logger.log(`Limpiando ${paquete.usuariosAutorizados.length} usuarios autorizados`);
+      if (
+        paquete.usuariosAutorizados &&
+        paquete.usuariosAutorizados.length > 0
+      ) {
+        this.logger.log(
+          `Limpiando ${paquete.usuariosAutorizados.length} usuarios autorizados`,
+        );
         paquete.usuariosAutorizados = [];
         await this.paqueteRepository.save(paquete);
       }
 
       // Eliminar imágenes del paquete de Cloudinary
       if (paquete.imagenes && paquete.imagenes.length > 0) {
-        this.logger.log(`Eliminando ${paquete.imagenes.length} imágenes del paquete de Cloudinary`);
+        this.logger.log(
+          `Eliminando ${paquete.imagenes.length} imágenes del paquete de Cloudinary`,
+        );
         for (const imagen of paquete.imagenes) {
           if (imagen.tipo === 'cloudinary' && imagen.cloudinary_public_id) {
             try {
               await this.storage.eliminar(imagen.cloudinary_public_id);
-              this.logger.log(`✅ Imagen eliminada de Cloudinary: ${imagen.cloudinary_public_id}`);
+              this.logger.log(
+                `✅ Imagen eliminada de Cloudinary: ${imagen.cloudinary_public_id}`,
+              );
             } catch (error) {
               this.logger.error(
                 `❌ Error eliminando imagen de Cloudinary ${imagen.cloudinary_public_id}`,
-                error
+                error,
               );
               // Continuar con las demás imágenes
             }
@@ -855,16 +831,20 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
         paquete.hotel.imagenes &&
         paquete.hotel.imagenes.length > 0
       ) {
-        this.logger.log(`Eliminando ${paquete.hotel.imagenes.length} imágenes del hotel de Cloudinary`);
+        this.logger.log(
+          `Eliminando ${paquete.hotel.imagenes.length} imágenes del hotel de Cloudinary`,
+        );
         for (const imagen of paquete.hotel.imagenes) {
           if (imagen.tipo === 'cloudinary' && imagen.cloudinary_public_id) {
             try {
               await this.storage.eliminar(imagen.cloudinary_public_id);
-              this.logger.log(`✅ Imagen de hotel eliminada de Cloudinary: ${imagen.cloudinary_public_id}`);
+              this.logger.log(
+                `✅ Imagen de hotel eliminada de Cloudinary: ${imagen.cloudinary_public_id}`,
+              );
             } catch (error) {
               this.logger.error(
                 `❌ Error eliminando imagen de hotel de Cloudinary ${imagen.cloudinary_public_id}`,
-                error
+                error,
               );
               // Continuar con las demás imágenes
             }
@@ -874,15 +854,15 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
 
       // Soft delete del paquete
       await this.softDelete(id);
-      
+
       this.logger.log(`✅ Paquete eliminado (soft delete) exitosamente: ${id}`);
     } catch (error) {
       this.logger.error(`Error eliminando paquete ${id}`, error);
-      
+
       if (error instanceof NotFoundException) {
         throw error;
       }
-      
+
       throw new InternalServerErrorException('Error al eliminar el paquete');
     }
   }
@@ -896,7 +876,14 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
       // Cargar el paquete con todas las relaciones
       const paquete = await this.paqueteRepository.findOne({
         where: { id },
-        relations: ['usuariosAutorizados', 'mayoristas', 'imagenes', 'destinos', 'itinerarios', 'hotel'],
+        relations: [
+          'usuariosAutorizados',
+          'mayoristas',
+          'imagenes',
+          'destinos',
+          'itinerarios',
+          'hotel',
+        ],
         withDeleted: true, // Incluir soft-deleted
       });
 
@@ -905,7 +892,10 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
       }
 
       // 1. Limpiar relación ManyToMany con usuarios autorizados
-      if (paquete.usuariosAutorizados && paquete.usuariosAutorizados.length > 0) {
+      if (
+        paquete.usuariosAutorizados &&
+        paquete.usuariosAutorizados.length > 0
+      ) {
         paquete.usuariosAutorizados = [];
         await this.paqueteRepository.save(paquete);
       }
@@ -922,9 +912,14 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
           if (imagen.tipo === 'cloudinary' && imagen.cloudinary_public_id) {
             try {
               await this.storage.eliminar(imagen.cloudinary_public_id);
-              this.logger.log(`🗑️ Imagen eliminada de Cloudinary: ${imagen.cloudinary_public_id}`);
+              this.logger.log(
+                `🗑️ Imagen eliminada de Cloudinary: ${imagen.cloudinary_public_id}`,
+              );
             } catch (error) {
-              this.logger.error(`❌ Error al eliminar imagen de Cloudinary:`, error?.stack);
+              this.logger.error(
+                `❌ Error al eliminar imagen de Cloudinary:`,
+                error?.stack,
+              );
             }
           }
         }
@@ -936,9 +931,14 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
           if (imagen.tipo === 'cloudinary' && imagen.cloudinary_public_id) {
             try {
               await this.storage.eliminar(imagen.cloudinary_public_id);
-              this.logger.log(`🗑️ Imagen de hotel eliminada de Cloudinary: ${imagen.cloudinary_public_id}`);
+              this.logger.log(
+                `🗑️ Imagen de hotel eliminada de Cloudinary: ${imagen.cloudinary_public_id}`,
+              );
             } catch (error) {
-              this.logger.error(`❌ Error al eliminar imagen de hotel:`, error?.stack);
+              this.logger.error(
+                `❌ Error al eliminar imagen de hotel:`,
+                error?.stack,
+              );
             }
           }
         }
@@ -946,17 +946,19 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
 
       // 5. Eliminar el paquete permanentemente (cascade eliminará destinos, itinerarios, hotel, imagenes)
       await this.paqueteRepository.remove(paquete);
-      
+
       this.logger.log(`✅ Paquete ${id} eliminado permanentemente`);
       await this.invalidarCacheListadoPublico();
 
       return true;
     } catch (error) {
-      this.logger.error(`❌ Error en hardDelete del paquete ${id}:`, error?.stack);
+      this.logger.error(
+        `❌ Error en hardDelete del paquete ${id}:`,
+        error?.stack,
+      );
       throw error;
     }
   }
-
 
   private async findMayoristasByIds(ids: string[]): Promise<Mayoristas[]> {
     if (!ids || ids.length === 0) return [];
@@ -1060,9 +1062,6 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
     return paquete;
   }
 
-
-
-
   private async processDestinosAsync(destinosDto: any[]): Promise<Destino[]> {
     if (!destinosDto || destinosDto.length === 0) {
       return [];
@@ -1127,14 +1126,14 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
       fecha_inicio: formatDate(paquete.fecha_inicio),
       fecha_fin: formatDate(paquete.fecha_fin),
       duracion_dias: paquete.duracion_dias,
-  personas: paquete.personas ?? null,
+      personas: paquete.personas ?? null,
       incluye: paquete.incluye,
       no_incluye: paquete.no_incluye,
       requisitos: paquete.requisitos,
       descuento: toDecimalString(paquete.descuento),
       anticipo: toDecimalString(paquete.anticipo),
-  precio_vuelo: toDecimalString(paquete.precio_vuelo),
-  precio_hospedaje: toDecimalString(paquete.precio_hospedaje),
+      precio_vuelo: toDecimalString(paquete.precio_vuelo),
+      precio_hospedaje: toDecimalString(paquete.precio_hospedaje),
       precio_total: toDecimalString(paquete.precio_total),
       moneda: paquete.moneda, // agregado
       notas: paquete.notas,
@@ -1178,7 +1177,7 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
   async findAllPublicSimple(): Promise<PaquetePublicListDto[]> {
     const paquetes = await this.paqueteRepository.find({
       relations: ['imagenes', 'destinos', 'mayoristas'],
-      where: { 
+      where: {
         eliminadoEn: null,
         activo: true,
         esPublico: true, // Solo paquetes públicos
@@ -1198,14 +1197,14 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
       const destinosOrdenados = [...(paquete.destinos || [])].sort(
         (a, b) => a.orden - b.orden,
       );
-      const destinos = destinosOrdenados.map(d => ({
+      const destinos = destinosOrdenados.map((d) => ({
         ciudad: (d as any).ciudad,
         estado: (d as any).estado,
         pais: (d as any).pais,
       }));
 
       const mayoristasTipos = Array.from(
-        new Set((paquete.mayoristas || []).map(m => m.tipo_producto))
+        new Set((paquete.mayoristas || []).map((m) => m.tipo_producto)),
       );
 
       return {
@@ -1217,7 +1216,8 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
         duracion_dias: paquete.duracion_dias,
         primera_imagen: primeraImagen ? primeraImagen.contenido : null,
         activo: paquete.activo,
-        descuento: paquete.descuento > 0 ? Number(paquete.descuento) : undefined,
+        descuento:
+          paquete.descuento > 0 ? Number(paquete.descuento) : undefined,
         mayoristas_tipos: mayoristasTipos,
         favorito: paquete.favorito,
         personas: paquete.personas ?? null,
@@ -1228,9 +1228,15 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
   }
 
   async getPaquetesStats() {
-    const total = await this.paqueteRepository.count({ where: { eliminadoEn: null } as any });
-    const activos = await this.paqueteRepository.count({ where: { eliminadoEn: null, activo: true } as any });
-    const inactivos = await this.paqueteRepository.count({ where: { eliminadoEn: null, activo: false } as any });
+    const total = await this.paqueteRepository.count({
+      where: { eliminadoEn: null } as any,
+    });
+    const activos = await this.paqueteRepository.count({
+      where: { eliminadoEn: null, activo: true } as any,
+    });
+    const inactivos = await this.paqueteRepository.count({
+      where: { eliminadoEn: null, activo: false } as any,
+    });
 
     return {
       total,
@@ -1240,16 +1246,17 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
     };
   }
 
-
   /**
    * Devuelve SOLO los hoteles personalizados (isCustom=true) de paquetes no eliminados.
    * Incluye imágenes de hotel y datos mínimos del paquete (id, codigoUrl, titulo, activo).
    */
-  async findAllCustomHotelsFull(): Promise<Array<{
-    hotel: Hotel;
-    paquete: Pick<Paquete, 'id' | 'codigoUrl' | 'titulo' | 'activo'>;
-    primera_imagen?: string | null;
-  }>> {
+  async findAllCustomHotelsFull(): Promise<
+    Array<{
+      hotel: Hotel;
+      paquete: Pick<Paquete, 'id' | 'codigoUrl' | 'titulo' | 'activo'>;
+      primera_imagen?: string | null;
+    }>
+  > {
     const paquetes = await this.paqueteRepository.find({
       relations: ['hotel', 'hotel.imagenes'],
       where: { eliminadoEn: null } as any,
@@ -1271,7 +1278,10 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
           if (p.hotel.imagenes) {
             p.hotel.imagenes.sort((a, b) => a.orden - b.orden);
           }
-          const primera = p.hotel.imagenes && p.hotel.imagenes.length > 0 ? p.hotel.imagenes[0] : null;
+          const primera =
+            p.hotel.imagenes && p.hotel.imagenes.length > 0
+              ? p.hotel.imagenes[0]
+              : null;
           result.push({
             hotel: p.hotel as Hotel,
             paquete: {
@@ -1296,14 +1306,22 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
    * - Paquetes privados donde el usuario está autorizado
    * - Todos los paquetes si el usuario es admin
    */
-  async findAllForUser(userId: string, userRole: string): Promise<PaquetePublicListDto[]> {
+  async findAllForUser(
+    userId: string,
+    userRole: string,
+  ): Promise<PaquetePublicListDto[]> {
     let paquetes: Paquete[];
 
     if (userRole === 'admin') {
       // Admin ve TODOS los paquetes privados (para gestión), pero NO los link-privado
       paquetes = await this.paqueteRepository.find({
-        relations: ['imagenes', 'destinos', 'mayoristas', 'usuariosAutorizados'],
-        where: { 
+        relations: [
+          'imagenes',
+          'destinos',
+          'mayoristas',
+          'usuariosAutorizados',
+        ],
+        where: {
           eliminadoEn: null,
           activo: true,
           esPublico: false, // Solo privados
@@ -1317,8 +1335,13 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
     } else {
       // Usuario normal: SOLO privados donde está autorizado (excluye link-privado)
       const allPaquetes = await this.paqueteRepository.find({
-        relations: ['imagenes', 'destinos', 'mayoristas', 'usuariosAutorizados'],
-        where: { 
+        relations: [
+          'imagenes',
+          'destinos',
+          'mayoristas',
+          'usuariosAutorizados',
+        ],
+        where: {
           eliminadoEn: null,
           activo: true,
           esPublico: false, // Solo privados
@@ -1329,7 +1352,7 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
         },
       });
 
-      paquetes = allPaquetes.filter(p => {
+      paquetes = allPaquetes.filter((p) => {
         return p.usuariosAutorizados?.some((u) => u.id === userId) || false;
       });
 
@@ -1347,14 +1370,14 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
       const destinosOrdenados = [...(paquete.destinos || [])].sort(
         (a, b) => a.orden - b.orden,
       );
-      const destinos = destinosOrdenados.map(d => ({
+      const destinos = destinosOrdenados.map((d) => ({
         ciudad: (d as any).ciudad,
         estado: (d as any).estado,
         pais: (d as any).pais,
       }));
 
       const mayoristasTipos = Array.from(
-        new Set((paquete.mayoristas || []).map(m => m.tipo_producto))
+        new Set((paquete.mayoristas || []).map((m) => m.tipo_producto)),
       );
 
       return {
@@ -1366,7 +1389,8 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
         duracion_dias: paquete.duracion_dias,
         primera_imagen: primeraImagen ? primeraImagen.contenido : null,
         activo: paquete.activo,
-        descuento: paquete.descuento > 0 ? Number(paquete.descuento) : undefined,
+        descuento:
+          paquete.descuento > 0 ? Number(paquete.descuento) : undefined,
         mayoristas_tipos: mayoristasTipos,
         favorito: paquete.favorito,
         personas: paquete.personas ?? null,
@@ -1407,5 +1431,4 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
 
     return puedeAcceder(paquete, { id: userId, rol: userRole });
   }
-
 }

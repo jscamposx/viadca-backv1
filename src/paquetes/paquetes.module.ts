@@ -36,6 +36,10 @@ import { NotificacionesModule } from '../notificaciones/notificaciones.module';
     NotificacionesModule,
   ],
   controllers: [PaquetesController, PaquetesPublicController],
-  providers: [PaquetesService, ImagenesPaqueteService, PaquetesNotificacionService],
+  providers: [
+    PaquetesService,
+    ImagenesPaqueteService,
+    PaquetesNotificacionService,
+  ],
 })
 export class PaquetesModule {}

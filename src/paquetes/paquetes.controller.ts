@@ -72,14 +72,17 @@ export class PaquetesPublicController {
     if (!userId) {
       throw new UnauthorizedException('Usuario no autenticado correctamente');
     }
-    
+
     return this.paquetesService.findAllForUser(userId, userRole);
   }
 
   @Get(':codigoUrl')
   @UseGuards(OptionalAuthGuard)
   @Throttle({ default: { limit: 30, ttl: 60_000 } })
-  async findOneByCodigoUrl(@Param('codigoUrl') codigoUrl: string, @Req() req: any) {
+  async findOneByCodigoUrl(
+    @Param('codigoUrl') codigoUrl: string,
+    @Req() req: any,
+  ) {
     const user = req.user;
 
     // El ID está en 'sub' (estándar JWT) o 'id'
@@ -90,13 +93,15 @@ export class PaquetesPublicController {
     const canAccess = await this.paquetesService.canUserAccessPaquete(
       codigoUrl,
       userId,
-      userRole
+      userRole,
     );
 
     if (!canAccess) {
       // Se registra el recurso, nunca la identidad ni el token del solicitante.
       this.logger.warn(`Acceso denegado al paquete privado ${codigoUrl}`);
-      throw new ForbiddenException('Este paquete es privado. Inicia sesión con una cuenta autorizada para verlo.');
+      throw new ForbiddenException(
+        'Este paquete es privado. Inicia sesión con una cuenta autorizada para verlo.',
+      );
     }
 
     return this.paquetesService.findOnePublicByCodigoUrl(codigoUrl);
@@ -127,15 +132,18 @@ export class PaquetesController {
   @UseInterceptors(LargePayloadInterceptor)
   @SkipThrottle()
   async create(
-    @Body(new ValidationPipe({
-      transform: true,
-      whitelist: true,
-      forbidNonWhitelisted: false,
-      skipMissingProperties: false, // En creación NO saltamos campos requeridos
-      // Se mantiene la forma de la respuesta de error que ya consume el frontend;
-      // lo que se quita es el volcado del payload a stdout.
-      exceptionFactory: (errors) => new BadRequestException(errors),
-    })) createPaqueteDto: CreatePaqueteDto,
+    @Body(
+      new ValidationPipe({
+        transform: true,
+        whitelist: true,
+        forbidNonWhitelisted: false,
+        skipMissingProperties: false, // En creación NO saltamos campos requeridos
+        // Se mantiene la forma de la respuesta de error que ya consume el frontend;
+        // lo que se quita es el volcado del payload a stdout.
+        exceptionFactory: (errors) => new BadRequestException(errors),
+      }),
+    )
+    createPaqueteDto: CreatePaqueteDto,
     @Req() req: Request,
   ) {
     req.setTimeout(600000);
@@ -157,16 +165,18 @@ export class PaquetesController {
   @Get()
   // Caché removido para admin no-stats
   findAll(
-    @Query(new ValidationPipe({ 
-      transform: true,
-      transformOptions: {
-        enableImplicitConversion: true, // Convierte automáticamente tipos
-      },
-      forbidNonWhitelisted: false, // Permitir filtros dinámicos
-      whitelist: false, // No remover propiedades no decoradas
-      forbidUnknownValues: false, // No rechazar valores desconocidos
-    })) 
-    paginationDto: PaquetesQueryDto
+    @Query(
+      new ValidationPipe({
+        transform: true,
+        transformOptions: {
+          enableImplicitConversion: true, // Convierte automáticamente tipos
+        },
+        forbidNonWhitelisted: false, // Permitir filtros dinámicos
+        whitelist: false, // No remover propiedades no decoradas
+        forbidUnknownValues: false, // No rechazar valores desconocidos
+      }),
+    )
+    paginationDto: PaquetesQueryDto,
   ) {
     return this.paquetesService.findAllPaginated(paginationDto);
   }
@@ -175,11 +185,12 @@ export class PaquetesController {
   // Caché removido
   async findOne(@Param('id', ParseUUIDPipe) id: string) {
     const paquete = await this.paquetesService.findOne(id);
-    
+
     // Transformar usuariosAutorizados a usuariosAutorizadosIds para el frontend
     return {
       ...paquete,
-      usuariosAutorizadosIds: paquete.usuariosAutorizados?.map(u => u.id) || [],
+      usuariosAutorizadosIds:
+        paquete.usuariosAutorizados?.map((u) => u.id) || [],
     };
   }
 
@@ -189,13 +200,16 @@ export class PaquetesController {
   @SkipThrottle()
   async update(
     @Param('id', ParseUUIDPipe) id: string,
-    @Body(new ValidationPipe({
-      transform: true,
-      whitelist: true,
-      forbidNonWhitelisted: false, // No rechazar propiedades extra
-      skipMissingProperties: true,  // Permitir campos opcionales
-      exceptionFactory: (errors) => new BadRequestException(errors),
-    })) updatePaqueteDto: UpdatePaqueteDto,
+    @Body(
+      new ValidationPipe({
+        transform: true,
+        whitelist: true,
+        forbidNonWhitelisted: false, // No rechazar propiedades extra
+        skipMissingProperties: true, // Permitir campos opcionales
+        exceptionFactory: (errors) => new BadRequestException(errors),
+      }),
+    )
+    updatePaqueteDto: UpdatePaqueteDto,
     @Req() req: Request,
   ) {
     req.setTimeout(600000);
@@ -289,7 +303,10 @@ export class PaquetesController {
 
       res.end(excelBuffer);
     } catch (error) {
-      this.logger.error(`Error generando Excel del paquete ${id}`, error?.stack);
+      this.logger.error(
+        `Error generando Excel del paquete ${id}`,
+        error?.stack,
+      );
 
       if (!res.headersSent) {
         res.status(500).json({
