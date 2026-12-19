@@ -1112,11 +1112,25 @@ La fase cara: `paquetes` (1,601 líneas), `usuarios`, la plantilla de Excel
 | --- | --- | --- |
 | Separar `users` de `auth` | ✅ hecho | Se adelantó a la Fase 3, junto con `mayoristas` y `contacto` en cuatro capas. No había import circular: el acoplamiento era que cinco módulos importaban `UsuariosModule` solo por los guards. |
 | Desacoplar `PdfService` | ✅ hecho | Ya no inyecta `Repository<Paquete>`: recibe el paquete cargado. `PdfModule` dejó de registrar `TypeOrmModule`. |
-| Dividir `paquete-excel.template.ts` | 🚧 a medias | 1.767 → 1.376. Salieron la paleta, los estilos (316 líneas de datos) y el formateo (puro, con 38 pruebas). Faltan los builders por sección. |
+| Dividir `paquete-excel.template.ts` | 🚧 **1.767 → 607** | Salieron la paleta, los estilos, el formateo (38 pruebas), la segunda hoja del libro (363), los textos y contacto (60), las primitivas de dibujo (207) y la cabecera con el pie (329). Lo que queda es el armazón, hilado por un único cursor de fila. |
 | Descomponer `paquetes.service.ts` | ✅ hecho | **1.601 → 191.** Primero salieron las reglas de acceso, las imágenes, las fechas, los valores por defecto y los campos actualizables; luego los 7 repositorios se fueron tras dos puertos. Eso lo dejó en 1.416, y ahí se acabó lo que da de sí extraer: el resto era coordinación. El último paso fue partirlo en un caso de uso por archivo, siguiendo la costura que ya marcaban los dos controladores. De paso se fueron 114 líneas de código muerto (`remove`, `findAllPaquetes`, `removeImage`), que ya lo estaba en `main`. |
 
 **Requisito previo, no negociable:** cobertura de pruebas sobre el
 comportamiento actual *antes* de mover nada. Lección 2 de la Fase 0.
+
+**Y en esta fase se incumplió, con consecuencias.** La plantilla de Excel se
+troceó una primera vez sin una sola prueba encima. Al convertir los métodos de
+estilos en funciones sueltas quedaron **diez llamadas diciendo `this.`**, que en
+una función suelta es `undefined`: durante cinco commits, **cualquier
+exportación a Excel lanzaba un TypeError**. Pasó por dos agujeros a la vez:
+`noImplicitThis` está apagado, así que `tsc` no dijo nada, y las 281 pruebas que
+había no tocaban ese camino. El typecheck y el build limpios eran ciertos y aun
+así no significaban que el Excel funcionara.
+
+Lo encontró el arnés de caracterización en cuanto se escribió, que es justo lo
+que el requisito previo pedía desde el principio. La moraleja no es «escribir
+más pruebas»: es que **un refactor sin pruebas de su salida no es verificable**,
+por mecánico que parezca el cambio.
 
 **Criterio de éxito:** archivos por debajo de 250–300 líneas; cero imports
 circulares; más del 70 % de cobertura en `domain/` y `application/`.
