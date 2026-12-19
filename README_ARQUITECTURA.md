@@ -1108,18 +1108,37 @@ contrato HTTP no cambia (mismas rutas, mismo JSON).
 La fase cara: `paquetes` (1,601 líneas), `usuarios`, la plantilla de Excel
 (1,767) y el PDF.
 
-| Acción | Detalle |
-| --- | --- |
-| Separar `users` de `auth` | Rompe el import circular. |
-| Descomponer `paquetes.service.ts` | Casos de uso + entidad de dominio `TravelPackage` + repositorio TypeORM. |
-| Dividir `paquete-excel.template.ts` | Builders por sección. |
-| Desacoplar `PdfService` | Hoy inyecta `Repository<Paquete>` directamente. |
+| Acción | Estado | Detalle |
+| --- | --- | --- |
+| Separar `users` de `auth` | ✅ hecho | Se adelantó a la Fase 3, junto con `mayoristas` y `contacto` en cuatro capas. No había import circular: el acoplamiento era que cinco módulos importaban `UsuariosModule` solo por los guards. |
+| Desacoplar `PdfService` | ✅ hecho | Ya no inyecta `Repository<Paquete>`: recibe el paquete cargado. `PdfModule` dejó de registrar `TypeOrmModule`. |
+| Dividir `paquete-excel.template.ts` | 🚧 a medias | 1.767 → 1.376. Salieron la paleta, los estilos (316 líneas de datos) y el formateo (puro, con 38 pruebas). Faltan los builders por sección. |
+| Descomponer `paquetes.service.ts` | 🚧 a medias | 1.601 → 1.380. Salieron las reglas de acceso y las imágenes (245 líneas). Faltan `create` (234), `update` (166) y `findAllPaginated` (145), y los 7 repositorios inyectados. |
 
 **Requisito previo, no negociable:** cobertura de pruebas sobre el
 comportamiento actual *antes* de mover nada. Lección 2 de la Fase 0.
 
 **Criterio de éxito:** archivos por debajo de 250–300 líneas; cero imports
 circulares; más del 70 % de cobertura en `domain/` y `application/`.
+
+**Lección de esta fase, y es la razón de que el requisito previo exista.**
+Dos «simplificaciones obvias» resultaron no serlo, y en ambos casos lo que lo
+demostró fue comparar las dos implementaciones por fuerza bruta **antes** de
+sustituir nada:
+
+- El ternario anidado de `prepareImagesForSave` parecía reducirse a «si no es
+  cloudinary, `null`». De 80 combinaciones de entrada, **32 difieren**: cuando
+  el valor existente es `''` o `undefined`, el original devuelve ese valor. Para
+  TypeORM `undefined` significa «no toques la columna» y `null` significa
+  «ponla a NULL», así que la simplificación habría empezado a escribir en la
+  base de datos donde antes no se escribía.
+- El recorte de canales de `lightenColor` sí resultó equivalente (0 de 64
+  combinaciones difieren), pero mi razonamiento sobre por qué lo era estaba
+  equivocado: creía que un hex inválido propagaría `NaN`, y lo que ocurre es que
+  los operadores de bits lo convierten en 0.
+
+En los dos casos la conclusión correcta salió de ejecutar el código, no de
+leerlo.
 
 ---
 

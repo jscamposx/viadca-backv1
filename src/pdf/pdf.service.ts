@@ -1,6 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
-import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { Injectable } from '@nestjs/common';
 import * as PDFDocument from 'pdfkit';
 import { Paquete } from '../paquetes/entidades/paquete.entity';
 import * as path from 'path';
@@ -19,21 +17,14 @@ export class PdfService {
     white: '#FFFFFF',
   };
 
-  constructor(
-    @InjectRepository(Paquete)
-    private readonly paqueteRepository: Repository<Paquete>,
-  ) { }
-
-  async generarCotizacionPDF(id: string): Promise<Buffer> {
-    const paquete = await this.paqueteRepository.findOne({
-      where: { id },
-      relations: ['destinos', 'imagenes', 'hotel', 'hotel.imagenes', 'itinerarios'],
-    });
-
-    if (!paquete) {
-      throw new NotFoundException(`Paquete con ID ${id} no encontrado`);
-    }
-
+  /**
+   * Ya no inyecta `Repository<Paquete>`.
+   *
+   * Que lo hiciera significaba que `PdfModule` alcanzaba los datos de otro
+   * módulo para una sola consulta, y que generar un PDF no se podía probar sin
+   * base de datos. Ahora recibe el paquete ya cargado: solo maqueta.
+   */
+  async generarCotizacionPDF(paquete: Paquete): Promise<Buffer> {
     return new Promise((resolve, reject) => {
       const doc = new PDFDocument({
         size: 'LETTER',
@@ -56,8 +47,6 @@ export class PdfService {
 
         // Agregar número de páginas
         this.agregarNumeroPaginas(doc);
-
-
 
         doc.end();
       } catch (error) {
@@ -82,33 +71,41 @@ export class PdfService {
 
     // --- HEADER ---
     // Logo
-    const logoPath = path.join(process.cwd(), 'src', 'assets', 'imagenes', 'logo.png');
+    const logoPath = path.join(
+      process.cwd(),
+      'src',
+      'assets',
+      'imagenes',
+      'logo.png',
+    );
     if (fs.existsSync(logoPath)) {
       doc.image(logoPath, 40, y, { width: 100 });
     }
 
     // Título "COTIZACIÓN"
-    doc.fontSize(24)
+    doc
+      .fontSize(24)
       .fillColor(this.COLORS.primary)
       .font('Helvetica-Bold')
       .text('COTIZACIÓN', 0, y + 20, {
         align: 'center',
-        width: pageWidth
+        width: pageWidth,
       });
 
     // Fecha
     const fecha = new Date().toLocaleDateString('es-MX', {
       year: 'numeric',
       month: 'long',
-      day: 'numeric'
+      day: 'numeric',
     });
 
-    doc.fontSize(10)
+    doc
+      .fontSize(10)
       .fillColor(this.COLORS.text)
       .font('Helvetica')
       .text(fecha, 0, y + 50, {
         align: 'center',
-        width: pageWidth
+        width: pageWidth,
       });
 
     y = 120;
@@ -118,7 +115,8 @@ export class PdfService {
     y += 35;
 
     // Título del paquete
-    doc.fontSize(16)
+    doc
+      .fontSize(16)
       .fillColor(this.COLORS.primary)
       .font('Helvetica-Bold')
       .text(paquete.titulo, 40, y);
@@ -126,8 +124,9 @@ export class PdfService {
 
     // Ubicación (Destinos)
     if (paquete.destinos && paquete.destinos.length > 0) {
-      const destinosApp = paquete.destinos.map(d => d.ciudad).join(' • ');
-      doc.fontSize(12)
+      const destinosApp = paquete.destinos.map((d) => d.ciudad).join(' • ');
+      doc
+        .fontSize(12)
         .fillColor(this.COLORS.accent)
         .font('Helvetica-Bold')
         .text(destinosApp, 40, y);
@@ -135,18 +134,24 @@ export class PdfService {
     }
 
     // Ubicación (Origen)
-    doc.fontSize(12)
-      .fillColor(this.COLORS.text)
-      .font('Helvetica')
+    doc.fontSize(12).fillColor(this.COLORS.text).font('Helvetica');
 
     y += 25;
 
     // Fechas
     if (paquete.fecha_inicio && paquete.fecha_fin) {
-      const fInicio = new Date(paquete.fecha_inicio).toLocaleDateString('es-MX', { day: 'numeric', month: 'long', year: 'numeric' });
-      const fFin = new Date(paquete.fecha_fin).toLocaleDateString('es-MX', { day: 'numeric', month: 'long', year: 'numeric' });
+      const fInicio = new Date(paquete.fecha_inicio).toLocaleDateString(
+        'es-MX',
+        { day: 'numeric', month: 'long', year: 'numeric' },
+      );
+      const fFin = new Date(paquete.fecha_fin).toLocaleDateString('es-MX', {
+        day: 'numeric',
+        month: 'long',
+        year: 'numeric',
+      });
 
-      doc.fontSize(12)
+      doc
+        .fontSize(12)
         .font('Helvetica-Bold')
         .text(`Fecha de salida: ${fInicio}`, 40, y);
       y += 20;
@@ -162,8 +167,6 @@ export class PdfService {
     }
   }
 
-  
-
   private generarPagina2(doc: PDFKit.PDFDocument, paquete: Paquete) {
     const pageWidth = doc.page.width;
     let y = 40;
@@ -174,7 +177,8 @@ export class PdfService {
 
     const importanteTxt = `Ten en cuenta que no es posible garantizar la disponibilidad ni la tarifa hasta que se concrete el pago. Recuerda que el precio final puede variar en base al medio de pago seleccionado al momento de concretar la compra.`;
 
-    doc.fontSize(10)
+    doc
+      .fontSize(10)
       .fillColor(this.COLORS.text)
       .font('Helvetica')
       .text(importanteTxt, 40, y, { width: pageWidth - 80, align: 'justify' });
@@ -182,19 +186,28 @@ export class PdfService {
     y += 60;
 
     // --- TOTAL A PAGAR ---
-    doc.rect(40, y, pageWidth - 80, 80)
+    doc
+      .rect(40, y, pageWidth - 80, 80)
       .fillAndStroke(this.COLORS.lightGray, this.COLORS.accent)
       .lineWidth(1);
 
-    doc.fontSize(14)
+    doc
+      .fontSize(14)
       .fillColor(this.COLORS.text)
       .font('Helvetica-Bold')
       .text('TOTAL A PAGAR', 0, y + 15, { width: pageWidth, align: 'center' });
 
-    const precioFmt = this.formatearPrecio(paquete.precio_total, paquete.moneda);
-    doc.fontSize(24)
+    const precioFmt = this.formatearPrecio(
+      paquete.precio_total,
+      paquete.moneda,
+    );
+    doc
+      .fontSize(24)
       .fillColor(this.COLORS.primary)
-      .text(`TOTAL ${precioFmt}`, 0, y + 40, { width: pageWidth, align: 'center' });
+      .text(`TOTAL ${precioFmt}`, 0, y + 40, {
+        width: pageWidth,
+        align: 'center',
+      });
 
     y += 100;
 
@@ -209,14 +222,20 @@ export class PdfService {
 
   // Métodos auxiliares
 
-  private agregarSeccion(doc: PDFKit.PDFDocument, titulo: string, y: number): number {
-    doc.strokeColor(this.COLORS.accent)
+  private agregarSeccion(
+    doc: PDFKit.PDFDocument,
+    titulo: string,
+    y: number,
+  ): number {
+    doc
+      .strokeColor(this.COLORS.accent)
       .lineWidth(2)
       .moveTo(40, y + 25)
       .lineTo(doc.page.width - 40, y + 25)
       .stroke();
 
-    doc.fontSize(14)
+    doc
+      .fontSize(14)
       .fillColor(this.COLORS.primary)
       .font('Helvetica-Bold')
       .text(titulo.toUpperCase(), 40, y);
@@ -224,13 +243,19 @@ export class PdfService {
     return y + 35;
   }
 
-  private agregarTextoConViñetas(doc: PDFKit.PDFDocument, texto: string, y: number, pageWidth: number, maxHeight?: number): number {
-    const lineas = texto.split('\n').filter(l => l.trim().length > 0);
+  private agregarTextoConViñetas(
+    doc: PDFKit.PDFDocument,
+    texto: string,
+    y: number,
+    pageWidth: number,
+    maxHeight?: number,
+  ): number {
+    const lineas = texto.split('\n').filter((l) => l.trim().length > 0);
     const maxWidth = pageWidth - 80;
     const startY = y;
 
     for (const linea of lineas) {
-      if (maxHeight && (y - startY) > maxHeight) break;
+      if (maxHeight && y - startY > maxHeight) break;
 
       doc.font('Helvetica').fontSize(10).fillColor(this.COLORS.text);
 
@@ -239,7 +264,7 @@ export class PdfService {
       doc.text(linea, 40, y, {
         width: maxWidth,
         align: 'justify',
-        lineGap: 2
+        lineGap: 2,
       });
 
       y += height + 5;
@@ -247,13 +272,19 @@ export class PdfService {
     return y;
   }
 
-
-
   private agregarNumeroPaginas(doc: PDFKit.PDFDocument) {
     const pageCount = doc.bufferedPageRange().count;
     for (let i = 0; i < pageCount; i++) {
       doc.switchToPage(i);
-      doc.fontSize(8).fillColor(this.COLORS.border).text(`${i + 1}/${pageCount}`, doc.page.width - 40, doc.page.height - 20, { align: 'right' });
+      doc
+        .fontSize(8)
+        .fillColor(this.COLORS.border)
+        .text(
+          `${i + 1}/${pageCount}`,
+          doc.page.width - 40,
+          doc.page.height - 20,
+          { align: 'right' },
+        );
     }
   }
 

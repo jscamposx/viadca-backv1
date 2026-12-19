@@ -307,7 +307,8 @@ export class PaquetesController {
     @Res() res: Response,
   ) {
     try {
-      const pdfBuffer = await this.pdfService.generarCotizacionPDF(id);
+      const paquete = await this.paquetesService.obtenerParaCotizacion(id);
+      const pdfBuffer = await this.pdfService.generarCotizacionPDF(paquete);
 
       const fileName = `cotizacion_${id}_${new Date().toISOString().split('T')[0]}.pdf`;
 

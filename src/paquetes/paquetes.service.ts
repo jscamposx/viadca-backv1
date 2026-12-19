@@ -586,6 +586,37 @@ export class PaquetesService extends SoftDeleteService<Paquete> {
     };
   }
 
+  /**
+   * Carga un paquete para la cotización en PDF.
+   *
+   * Las relaciones y el mensaje de error son LITERALMENTE los que tenía
+   * `PdfService.generarCotizacionPDF`, comillas incluidas: el controlador
+   * convierte cualquier excepción en un 500 cuyo cuerpo lleva `error.message`,
+   * así que ese texto es visible para el cliente.
+   *
+   * (De paso queda anotado: que un paquete inexistente devuelva 500 en vez de
+   * 404 es un fallo real, pero arreglarlo cambia el contrato HTTP y no entra
+   * en este refactor.)
+   */
+  async obtenerParaCotizacion(id: string): Promise<Paquete> {
+    const paquete = await this.paqueteRepository.findOne({
+      where: { id },
+      relations: [
+        'destinos',
+        'imagenes',
+        'hotel',
+        'hotel.imagenes',
+        'itinerarios',
+      ],
+    });
+
+    if (!paquete) {
+      throw new NotFoundException(`Paquete con ID ${id} no encontrado`);
+    }
+
+    return paquete;
+  }
+
   async findOne(id: string): Promise<Paquete> {
     const paquete = await this.paqueteRepository.findOne({
       where: { id },

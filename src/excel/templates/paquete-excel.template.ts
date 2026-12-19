@@ -2,6 +2,24 @@ import { Logger } from '@nestjs/common';
 import * as ExcelJS from 'exceljs';
 import { Paquete } from '../../paquetes/entidades/paquete.entity';
 import * as fs from 'fs';
+import {
+  aclararColor,
+  agruparNumero,
+  alturaDeFila,
+  calificacionEnEstrellas,
+  desglosarPrecios,
+  etiquetaDeEstado,
+  formatearPrecio,
+  URL_PUBLICA_POR_DEFECTO,
+  urlPublicaDelPaquete,
+} from './formato';
+import {
+  bordesModernos,
+  bordesRedondeados,
+  bordesSutiles,
+  estilos,
+  PALETA,
+} from './estilos';
 import * as path from 'path';
 
 const logger = new Logger('PaqueteExcelTemplate');
@@ -10,11 +28,11 @@ const logger = new Logger('PaqueteExcelTemplate');
  * ═══════════════════════════════════════════════════════════════════════════
  * PLANTILLA DE EXCEL PARA COTIZACIONES DE PAQUETES VIADCA
  * ═══════════════════════════════════════════════════════════════════════════
- * 
+ *
  * Este archivo genera un Excel profesional con 2 hojas:
  * 1. "Información del Paquete" - Resumen ejecutivo y datos principales
  * 2. "Detalles del Paquete" - Información detallada (incluye, requisitos, itinerario)
- * 
+ *
  * ESTRUCTURA:
  * - SECCIÓN 1: CONFIGURACIÓN (colores, textos, contacto)
  * - SECCIÓN 2: INICIALIZACIÓN (constructor, metadata, worksheet)
@@ -39,26 +57,6 @@ export class PaqueteExcelTemplate {
    * Modificar estos valores para cambiar los colores del Excel
    * Formato: Hexadecimal sin # (ejemplo: 'FF0000' para rojo)
    */
-  private static readonly COLORS = {
-    // Colores principales de la marca
-    primary: '0F3D73',      // Azul corporativo oscuro - Headers principales
-    secondary: '145A9C',    // Azul medio - Headers secundarios
-    accent: 'E8F1FD',       // Azul muy claro - Fondos suaves
-    
-    // Colores de texto
-    textDark: '1C2E4A',     // Texto principal oscuro
-    textMuted: '3D5878',    // Texto secundario/subtítulos
-    
-    // Colores de estados
-    success: '28A745',      // Verde - Precios y destacados positivos
-    warning: 'FFC107',      // Amarillo - Alertas
-    gold: 'FFD700',         // Dorado - Elementos premium
-    
-    // Colores base
-    white: 'FFFFFF',        // Blanco - Fondos limpios
-    subtle: 'F5F8FE',       // Casi blanco azulado - Fondos alternos
-    border: 'D5E1F2',       // Bordes sutiles
-  };
 
   /**
    * TEXTOS Y ETIQUETAS
@@ -99,10 +97,10 @@ export class PaqueteExcelTemplate {
     // Posición horizontal (col): 0=columna A, 1=columna B, etc.
     // Valores decimales para posición intermedia (ej: 1.3 = entre B y C)
     positionCol: 2.9,
-    
+
     // Posición vertical (row): relativa al currentRow
     positionRow: -1,
-    
+
     // Dimensiones del logo en pixels
     width: 180,
     height: 115,
@@ -112,10 +110,22 @@ export class PaqueteExcelTemplate {
   // SECCIÓN 2: INICIALIZACIÓN
   // ═══════════════════════════════════════════════════════════════════════════
 
-  constructor() {
+  /**
+   * `urlBasePublica` entra por parámetro porque el dominio estaba escrito a
+   * mano dentro de la plantilla, teniendo `FRONTEND_URL` validada en la
+   * configuración desde la Fase 0. El valor por defecto es el que había, así
+   * que una llamada sin argumento se comporta igual que antes.
+   */
+  constructor(
+    private readonly urlBasePublica: string = URL_PUBLICA_POR_DEFECTO,
+  ) {
     this.workbook = new ExcelJS.Workbook();
     this.setupWorkbookMetadata();
     this.createWorksheet();
+  }
+
+  private urlDelPaquete(codigoUrl: string): string {
+    return urlPublicaDelPaquete(codigoUrl, this.urlBasePublica);
   }
 
   /**
@@ -136,7 +146,7 @@ export class PaqueteExcelTemplate {
   private createWorksheet(): void {
     this.worksheet = this.workbook.addWorksheet('Información del Paquete', {
       pageSetup: {
-        paperSize: 9,           // Tamaño carta
+        paperSize: 9, // Tamaño carta
         orientation: 'portrait', // Vertical
         margins: {
           left: 0.4,
@@ -155,10 +165,10 @@ export class PaqueteExcelTemplate {
 
     // Configuración de columnas (anchos en caracteres)
     this.worksheet.columns = [
-      { key: 'icon', width: 7 },    // Columna A - Iconos
-      { key: 'campo', width: 28 },  // Columna B - Etiquetas
-      { key: 'valor', width: 62 },  // Columna C - Valores
-      { key: 'extra', width: 20 },  // Columna D - Extra
+      { key: 'icon', width: 7 }, // Columna A - Iconos
+      { key: 'campo', width: 28 }, // Columna B - Etiquetas
+      { key: 'valor', width: 62 }, // Columna C - Valores
+      { key: 'extra', width: 20 }, // Columna D - Extra
     ];
   }
 
@@ -170,326 +180,6 @@ export class PaqueteExcelTemplate {
    * Define todos los estilos reutilizables del Excel
    * Retorna un objeto con estilos predefinidos para diferentes elementos
    */
-  private getStyles() {
-    const palette = PaqueteExcelTemplate.COLORS;
-
-    return {
-      brandHeaderStyle: {
-        font: {
-          name: 'Segoe UI',
-          size: 24,
-          bold: true,
-          color: { argb: palette.primary }, // Texto azul en lugar de blanco
-        },
-        fill: {
-          type: 'pattern' as const,
-          pattern: 'solid' as const,
-          fgColor: { argb: palette.white }, // Fondo blanco en lugar de azul
-        },
-        alignment: {
-          horizontal: 'center' as const,
-          vertical: 'middle' as const,
-        },
-        border: {
-          bottom: { style: 'thick' as const, color: { argb: palette.primary } }, // Borde azul
-          top: { style: 'thin' as const, color: { argb: palette.border } },
-          left: { style: 'thin' as const, color: { argb: palette.border } },
-          right: { style: 'thin' as const, color: { argb: palette.border } },
-        },
-      },
-
-      packageTitleStyle: {
-        font: {
-          name: 'Segoe UI',
-          size: 20,
-          bold: true,
-          color: { argb: palette.textDark },
-        },
-        fill: {
-          type: 'pattern' as const,
-          pattern: 'solid' as const,
-          fgColor: { argb: palette.accent },
-        },
-        alignment: {
-          horizontal: 'center' as const,
-          vertical: 'middle' as const,
-        },
-        // Sin bordes
-      },
-
-      sectionHeaderStyle: {
-        font: {
-          name: 'Segoe UI',
-          size: 14,
-          bold: true,
-          color: { argb: palette.white },
-        },
-        fill: {
-          type: 'pattern' as const,
-          pattern: 'solid' as const,
-          fgColor: { argb: palette.secondary },
-        },
-        alignment: {
-          horizontal: 'left' as const,
-          vertical: 'middle' as const,
-          indent: 2,
-        },
-        border: this.getModernBorders(),
-      },
-
-      iconStyle: {
-        font: {
-          name: 'Segoe UI Emoji',
-          size: 16,
-          bold: true,
-        },
-        fill: {
-          type: 'pattern' as const,
-          pattern: 'solid' as const,
-          fgColor: { argb: this.lightenColor(palette.secondary, 20) },
-        },
-        alignment: {
-          horizontal: 'center' as const,
-          vertical: 'middle' as const,
-        },
-        border: this.getModernBorders(),
-      },
-
-      fieldLabelStyle: {
-        font: {
-          name: 'Segoe UI',
-          size: 11,
-          bold: true,
-          color: { argb: palette.textDark },
-        },
-        fill: {
-          type: 'pattern' as const,
-          pattern: 'solid' as const,
-          fgColor: { argb: palette.accent },
-        },
-        alignment: {
-          horizontal: 'left' as const,
-          vertical: 'middle' as const,
-          indent: 1,
-        },
-        border: this.getSubtleBorders(),
-      },
-
-      fieldValueStyle: {
-        font: {
-          name: 'Segoe UI',
-          size: 11,
-          color: { argb: palette.textDark },
-          bold: false,
-        },
-        fill: {
-          type: 'pattern' as const,
-          pattern: 'solid' as const,
-          fgColor: { argb: palette.white },
-        },
-        alignment: {
-          horizontal: 'left' as const,
-          vertical: 'top' as const,
-          wrapText: true,
-          indent: 1,
-        },
-        border: this.getSubtleBorders(),
-      },
-
-      longTextStyle: {
-        font: {
-          name: 'Segoe UI',
-          size: 10,
-          color: { argb: palette.textDark },
-          bold: false,
-        },
-        fill: {
-          type: 'pattern' as const,
-          pattern: 'solid' as const,
-          fgColor: { argb: palette.subtle },
-        },
-        alignment: {
-          horizontal: 'justify' as const,
-          vertical: 'top' as const,
-          wrapText: true,
-          indent: 1,
-        },
-        border: this.getSubtleBorders(),
-      },
-
-      highlightStyle: {
-        font: {
-          name: 'Segoe UI',
-          size: 11,
-          bold: false,
-          color: { argb: palette.textDark },
-        },
-        fill: {
-          type: 'pattern' as const,
-          pattern: 'solid' as const,
-          fgColor: { argb: palette.white },
-        },
-        alignment: {
-          horizontal: 'left' as const,
-          vertical: 'top' as const,
-          wrapText: true,
-          indent: 1,
-        },
-        border: this.getSubtleBorders(),
-      },
-
-      tableHeaderStyle: {
-        font: {
-          name: 'Segoe UI',
-          size: 11,
-          bold: true,
-          color: { argb: palette.primary }, // Texto azul oscuro para contraste
-        },
-        fill: {
-          type: 'pattern' as const,
-          pattern: 'solid' as const,
-          fgColor: { argb: palette.accent }, // Azul claro como fondo
-        },
-        alignment: {
-          horizontal: 'center' as const,
-          vertical: 'middle' as const,
-        },
-        // Sin bordes
-      },
-
-      tableRowEvenStyle: {
-        font: {
-          name: 'Segoe UI',
-          size: 10,
-          color: { argb: palette.textDark },
-          bold: false,
-        },
-        fill: {
-          type: 'pattern' as const,
-          pattern: 'solid' as const,
-          fgColor: { argb: 'F8F9FA' },
-        },
-        alignment: {
-          horizontal: 'left' as const,
-          vertical: 'middle' as const,
-          indent: 1,
-        },
-        border: {
-          top: { style: 'thin' as const, color: { argb: 'E9ECEF' } },
-          left: { style: 'thin' as const, color: { argb: 'E9ECEF' } },
-          bottom: { style: 'thin' as const, color: { argb: 'E9ECEF' } },
-          right: { style: 'thin' as const, color: { argb: 'E9ECEF' } },
-        },
-      },
-
-      tableRowOddStyle: {
-        font: {
-          name: 'Segoe UI',
-          size: 10,
-          color: { argb: palette.textDark },
-          bold: false,
-        },
-        fill: {
-          type: 'pattern' as const,
-          pattern: 'solid' as const,
-          fgColor: { argb: palette.white },
-        },
-        alignment: {
-          horizontal: 'left' as const,
-          vertical: 'middle' as const,
-          indent: 1,
-        },
-        border: {
-          top: { style: 'thin' as const, color: { argb: 'E9ECEF' } },
-          left: { style: 'thin' as const, color: { argb: 'E9ECEF' } },
-          bottom: { style: 'thin' as const, color: { argb: 'E9ECEF' } },
-          right: { style: 'thin' as const, color: { argb: 'E9ECEF' } },
-        },
-      },
-
-      badgeSuccessStyle: {
-        font: {
-          name: 'Segoe UI',
-          size: 10,
-          bold: true,
-          color: { argb: palette.white },
-        },
-        fill: {
-          type: 'pattern' as const,
-          pattern: 'solid' as const,
-          fgColor: { argb: palette.secondary },
-        },
-        alignment: {
-          horizontal: 'center' as const,
-          vertical: 'middle' as const,
-        },
-        border: this.getRoundedBorders(),
-      },
-
-      badgeWarningStyle: {
-        font: {
-          name: 'Segoe UI',
-          size: 10,
-          bold: true,
-          color: { argb: palette.white },
-        },
-        fill: {
-          type: 'pattern' as const,
-          pattern: 'solid' as const,
-          fgColor: { argb: this.lightenColor(palette.secondary, 15) },
-        },
-        alignment: {
-          horizontal: 'center' as const,
-          vertical: 'middle' as const,
-        },
-        border: this.getRoundedBorders(),
-      },
-
-      timestampStyle: {
-        font: {
-          name: 'Segoe UI',
-          size: 9,
-          italic: true,
-          color: { argb: palette.secondary },
-        },
-        alignment: {
-          horizontal: 'center' as const,
-          vertical: 'middle' as const,
-        },
-      },
-    };
-  }
-
-
-  private getModernBorders() {
-    const palette = PaqueteExcelTemplate.COLORS;
-    return {
-      top: { style: 'medium' as const, color: { argb: palette.border } },
-      left: { style: 'medium' as const, color: { argb: palette.border } },
-      bottom: { style: 'medium' as const, color: { argb: palette.border } },
-      right: { style: 'medium' as const, color: { argb: palette.border } },
-    };
-  }
-
-  private getSubtleBorders() {
-    const palette = PaqueteExcelTemplate.COLORS;
-    return {
-      top: { style: 'thin' as const, color: { argb: palette.border } },
-      left: { style: 'thin' as const, color: { argb: palette.border } },
-      bottom: { style: 'thin' as const, color: { argb: palette.border } },
-      right: { style: 'thin' as const, color: { argb: palette.border } },
-    };
-  }
-
-  private getRoundedBorders() {
-    const palette = PaqueteExcelTemplate.COLORS;
-    return {
-      top: { style: 'thick' as const, color: { argb: palette.white } },
-      left: { style: 'thick' as const, color: { argb: palette.white } },
-      bottom: { style: 'thick' as const, color: { argb: palette.white } },
-      right: { style: 'thick' as const, color: { argb: palette.white } },
-    };
-  }
 
   // ═══════════════════════════════════════════════════════════════════════════
   // SECCIÓN 4: HEADER Y FOOTER
@@ -497,53 +187,53 @@ export class PaqueteExcelTemplate {
 
   /**
    * HEADER CON LOGO CENTRADO
-   * 
+   *
    * Esta función genera el header del Excel con el logo de Viadca centrado
-   * 
+   *
    * PARA AJUSTAR EL LOGO:
    * 1. Posición horizontal: Modifica LOGO_CONFIG.positionCol
    *    - Valores menores = más a la izquierda
    *    - Valores mayores = más a la derecha
    *    - Ejemplo: 1.3 está entre las columnas B y C
-   * 
+   *
    * 2. Tamaño: Modifica LOGO_CONFIG.width y LOGO_CONFIG.height
    *    - width: ancho en pixels (ejemplo: 180)
    *    - height: alto en pixels (ejemplo: 55)
-   * 
+   *
    * 3. Altura del header: Modifica las siguientes líneas:
    *    - this.worksheet.getRow(this.currentRow).height = 60; (altura fila 1)
    *    - this.worksheet.getRow(this.currentRow + 1).height = 10; (altura fila 2)
    */
   private addBrandHeader(): void {
-    const styles = this.getStyles();
+    const styles = estilos();
     const logoConfig = PaqueteExcelTemplate.LOGO_CONFIG;
 
     // Crear celda mergeada para el header (combina A1:D2)
     this.worksheet.mergeCells(`A${this.currentRow}:D${this.currentRow + 1}`);
     const brandCell = this.worksheet.getCell(`A${this.currentRow}`);
-    
+
     // Configurar celda sin texto, solo como contenedor del logo
     brandCell.value = '';
     brandCell.style = {
       fill: {
         type: 'pattern' as const,
         pattern: 'solid' as const,
-        fgColor: { argb: PaqueteExcelTemplate.COLORS.white },
+        fgColor: { argb: PALETA.white },
       },
       alignment: {
         horizontal: 'center' as const,
         vertical: 'middle' as const,
       },
     };
-    
+
     // Configurar altura de las filas del header
-    this.worksheet.getRow(this.currentRow).height = 60;      // Fila principal
-    this.worksheet.getRow(this.currentRow + 1).height = 10;  // Fila secundaria
+    this.worksheet.getRow(this.currentRow).height = 60; // Fila principal
+    this.worksheet.getRow(this.currentRow + 1).height = 10; // Fila secundaria
 
     // Intentar cargar y agregar el logo PNG
     try {
       const logoPath = path.join(__dirname, '../../assets/imagenes/logo.png');
-      
+
       if (fs.existsSync(logoPath)) {
         const imageBuffer = fs.readFileSync(logoPath);
         const imageId = this.workbook.addImage({
@@ -553,13 +243,13 @@ export class PaqueteExcelTemplate {
 
         // Insertar logo con posición y dimensiones desde LOGO_CONFIG
         this.worksheet.addImage(imageId, {
-          tl: { 
-            col: logoConfig.positionCol,              // Posición horizontal
-            row: this.currentRow + logoConfig.positionRow  // Posición vertical
+          tl: {
+            col: logoConfig.positionCol, // Posición horizontal
+            row: this.currentRow + logoConfig.positionRow, // Posición vertical
           },
-          ext: { 
-            width: logoConfig.width,   // Ancho del logo
-            height: logoConfig.height  // Alto del logo
+          ext: {
+            width: logoConfig.width, // Ancho del logo
+            height: logoConfig.height, // Alto del logo
           },
         } as any);
       }
@@ -574,7 +264,7 @@ export class PaqueteExcelTemplate {
     const contactCell = this.worksheet.getCell(`A${this.currentRow}`);
     contactCell.value = `📞 ${PaqueteExcelTemplate.DEFAULT_CONTACT.phone}  •  ✉️ ${PaqueteExcelTemplate.DEFAULT_CONTACT.email}  •  🌐 ${PaqueteExcelTemplate.DEFAULT_CONTACT.website}`;
     contactCell.style = {
-      font: { name: 'Segoe UI', size: 10, color: { argb: PaqueteExcelTemplate.COLORS.primary } },
+      font: { name: 'Segoe UI', size: 10, color: { argb: PALETA.primary } },
       alignment: { vertical: 'middle', horizontal: 'center' },
       fill: { type: 'pattern', pattern: 'solid', fgColor: { argb: 'F8F9FA' } },
     };
@@ -600,7 +290,7 @@ export class PaqueteExcelTemplate {
   }
 
   private addPackageTitle(packageName: string): void {
-    const styles = this.getStyles();
+    const styles = estilos();
 
     this.worksheet.mergeCells(`A${this.currentRow}:D${this.currentRow}`);
     const titleCell = this.worksheet.getCell(`A${this.currentRow}`);
@@ -611,21 +301,31 @@ export class PaqueteExcelTemplate {
   }
 
   private addExecutiveSummary(paquete: Paquete): void {
-    const palette = PaqueteExcelTemplate.COLORS;
-    
+    const palette = PALETA;
+
     // Obtener primer destino para mostrar
-    const primerDestino = paquete.destinos && paquete.destinos.length > 0
-      ? [paquete.destinos[0].ciudad, paquete.destinos[0].estado, paquete.destinos[0].pais]
-          .filter(Boolean)
-          .join(', ')
-      : 'No especificado';
-    
+    const primerDestino =
+      paquete.destinos && paquete.destinos.length > 0
+        ? [
+            paquete.destinos[0].ciudad,
+            paquete.destinos[0].estado,
+            paquete.destinos[0].pais,
+          ]
+            .filter(Boolean)
+            .join(', ')
+        : 'No especificado';
+
     // Título "RESUMEN"
     this.worksheet.mergeCells(`A${this.currentRow}:D${this.currentRow}`);
     const summaryTitle = this.worksheet.getCell(`A${this.currentRow}`);
     summaryTitle.value = '💼 RESUMEN DE COTIZACIÓN';
     summaryTitle.style = {
-      font: { name: 'Segoe UI', size: 12, bold: true, color: { argb: palette.primary } },
+      font: {
+        name: 'Segoe UI',
+        size: 12,
+        bold: true,
+        color: { argb: palette.primary },
+      },
       alignment: { vertical: 'middle', horizontal: 'center' },
       fill: { type: 'pattern', pattern: 'solid', fgColor: { argb: 'E8F4FD' } },
       // Sin bordes
@@ -649,16 +349,21 @@ export class PaqueteExcelTemplate {
     // Precio destacado
     this.worksheet.mergeCells(`A${this.currentRow}:D${this.currentRow}`);
     const priceCell = this.worksheet.getCell(`A${this.currentRow}`);
-    let priceText = `💰 PRECIO TOTAL: ${this.formatPrice(paquete.precio_total, paquete.moneda)}`;
-    
+    let priceText = `💰 PRECIO TOTAL: ${formatearPrecio(paquete.precio_total, paquete.moneda)}`;
+
     // Agregar descuento si existe
     if (paquete.descuento && paquete.descuento > 0) {
-      priceText += `  🎁 Descuento: ${this.formatPrice(paquete.descuento, paquete.moneda)}`;
+      priceText += `  🎁 Descuento: ${formatearPrecio(paquete.descuento, paquete.moneda)}`;
     }
-    
+
     priceCell.value = priceText;
     priceCell.style = {
-      font: { name: 'Segoe UI', size: 14, bold: true, color: { argb: palette.success } },
+      font: {
+        name: 'Segoe UI',
+        size: 14,
+        bold: true,
+        color: { argb: palette.success },
+      },
       alignment: { vertical: 'middle', horizontal: 'center' },
       fill: { type: 'pattern', pattern: 'solid', fgColor: { argb: 'F8F9FA' } },
       // Sin bordes
@@ -671,11 +376,15 @@ export class PaqueteExcelTemplate {
       this.worksheet.mergeCells(`A${this.currentRow}:D${this.currentRow}`);
       const perPersonCell = this.worksheet.getCell(`A${this.currentRow}`);
       const pricePerPerson = paquete.precio_total / paquete.personas;
-      perPersonCell.value = `👥 ${paquete.personas} ${paquete.personas === 1 ? 'persona' : 'personas'}  •  ${this.formatPrice(pricePerPerson, paquete.moneda)} por persona`;
+      perPersonCell.value = `👥 ${paquete.personas} ${paquete.personas === 1 ? 'persona' : 'personas'}  •  ${formatearPrecio(pricePerPerson, paquete.moneda)} por persona`;
       perPersonCell.style = {
         font: { name: 'Segoe UI', size: 11, color: { argb: palette.primary } },
         alignment: { vertical: 'middle', horizontal: 'center' },
-        fill: { type: 'pattern', pattern: 'solid', fgColor: { argb: 'F8F9FA' } },
+        fill: {
+          type: 'pattern',
+          pattern: 'solid',
+          fgColor: { argb: 'F8F9FA' },
+        },
         // Sin bordes
       };
       this.worksheet.getRow(this.currentRow).height = 22;
@@ -690,10 +399,10 @@ export class PaqueteExcelTemplate {
     icon: string = '',
     color?: string,
   ): void {
-    const styles = this.getStyles();
-    const palette = PaqueteExcelTemplate.COLORS;
+    const styles = estilos();
+    const palette = PALETA;
     const baseColor = color ?? palette.primary;
-    const iconColor = this.lightenColor(baseColor, 18);
+    const iconColor = aclararColor(baseColor, 18);
 
     // Icono y título de sección
     this.worksheet.getCell(`A${this.currentRow}`).value = icon;
@@ -728,8 +437,8 @@ export class PaqueteExcelTemplate {
     value: string,
     isHighlight: boolean = false,
   ): void {
-    const styles = this.getStyles();
-    const palette = PaqueteExcelTemplate.COLORS;
+    const styles = estilos();
+    const palette = PALETA;
 
     // Columna de icono con fondo más suave
     this.worksheet.getCell(`A${this.currentRow}`).value = '';
@@ -770,7 +479,7 @@ export class PaqueteExcelTemplate {
 
     this.worksheet.getRow(this.currentRow).height = Math.max(
       26,
-      this.calculateRowHeight(value),
+      alturaDeFila(value),
     );
     this.currentRow++;
   }
@@ -781,8 +490,8 @@ export class PaqueteExcelTemplate {
     text: string,
     hyperlink: string,
   ): void {
-    const styles = this.getStyles();
-    const palette = PaqueteExcelTemplate.COLORS;
+    const styles = estilos();
+    const palette = PALETA;
 
     // Columna A con el mismo fondo que las demás celdas (sin el accent azul)
     this.worksheet.getCell(`A${this.currentRow}`).value = '';
@@ -794,7 +503,7 @@ export class PaqueteExcelTemplate {
         pattern: 'solid' as const,
         fgColor: { argb: 'E8F4FD' }, // Mismo color que otras celdas de icono
       },
-      border: this.getSubtleBorders(),
+      border: bordesSutiles(),
     };
 
     this.worksheet.getCell(`B${this.currentRow}`).value = label;
@@ -803,7 +512,7 @@ export class PaqueteExcelTemplate {
 
     this.worksheet.mergeCells(`C${this.currentRow}:D${this.currentRow}`);
     const linkCell = this.worksheet.getCell(`C${this.currentRow}`);
-    
+
     // Mostrar la URL completa como texto con hipervínculo
     linkCell.value = {
       text: hyperlink, // Mostrar URL completa en lugar de "Ver paquete online"
@@ -822,20 +531,20 @@ export class PaqueteExcelTemplate {
 
     this.worksheet.getRow(this.currentRow).height = Math.max(
       26,
-      this.calculateRowHeight(hyperlink), // Calcular altura basada en la URL completa
+      alturaDeFila(hyperlink), // Calcular altura basada en la URL completa
     );
     this.currentRow++;
   }
 
   private addRichTextContent(content: string): void {
-    const styles = this.getStyles();
+    const styles = estilos();
 
     this.worksheet.mergeCells(`A${this.currentRow}:D${this.currentRow}`);
     const textCell = this.worksheet.getCell(`A${this.currentRow}`);
     textCell.value = content;
     textCell.style = styles.longTextStyle;
 
-    const rowHeight = this.calculateRowHeight(content, true);
+    const rowHeight = alturaDeFila(content, true);
     this.worksheet.getRow(this.currentRow).height = rowHeight;
     this.currentRow++;
   }
@@ -845,7 +554,7 @@ export class PaqueteExcelTemplate {
     data: any[][],
     hasAlternatingRows: boolean = true,
   ): void {
-    const styles = this.getStyles();
+    const styles = estilos();
 
     // Headers con mejor altura
     headers.forEach((header, index) => {
@@ -878,48 +587,6 @@ export class PaqueteExcelTemplate {
     });
   }
 
-  private addStatusBadge(status: string): string {
-    const statusMap: { [key: string]: string } = {
-      activo: 'ACTIVO',
-      inactivo: 'INACTIVO',
-      borrador: 'BORRADOR',
-      pendiente: 'PENDIENTE',
-    };
-
-    return statusMap[status.toLowerCase()] || status.toUpperCase();
-  }
-
-  private lightenColor(color: string, percent: number): string {
-    const num = parseInt(color, 16);
-    const amt = Math.round(2.55 * percent);
-    const R = (num >> 16) + amt;
-    const G = ((num >> 8) & 0x00ff) + amt;
-    const B = (num & 0x0000ff) + amt;
-    return (
-      0x1000000 +
-      (R < 255 ? (R < 1 ? 0 : R) : 255) * 0x10000 +
-      (G < 255 ? (G < 1 ? 0 : G) : 255) * 0x100 +
-      (B < 255 ? (B < 1 ? 0 : B) : 255)
-    )
-      .toString(16)
-      .slice(1);
-  }
-
-  private calculateRowHeight(
-    text: string,
-    isLongText: boolean = false,
-  ): number {
-    if (!text) return 22;
-
-    const baseHeight = 22;
-    // Más generoso: 80 caracteres por línea para textos largos, 50 para cortos
-    const charWidth = isLongText ? 80 : 50;
-    const lines = Math.ceil(text.length / charWidth);
-
-    // Altura máxima aumentada: 300px para textos largos, 150px para cortos
-    return Math.max(baseHeight, Math.min(lines * 18, isLongText ? 300 : 150));
-  }
-
   private addSectionSpacer(): void {
     this.currentRow += 1;
   }
@@ -936,14 +603,16 @@ export class PaqueteExcelTemplate {
     // Resumen ejecutivo destacado con precio
     this.addExecutiveSummary(paquete);
 
-  this.addModernSection('INFORMACIÓN GENERAL');
+    this.addModernSection('INFORMACIÓN GENERAL');
     this.buildModernBasicInfo(formattedData.basicFields, paquete);
 
     if (paquete.destinos && paquete.destinos.length > 0) {
-      this.buildModernDestinos(paquete.destinos.map(d => ({
-        orden: d.orden,
-        destino: [d.ciudad, d.estado, d.pais].filter(Boolean).join(', ')
-      })));
+      this.buildModernDestinos(
+        paquete.destinos.map((d) => ({
+          orden: d.orden,
+          destino: [d.ciudad, d.estado, d.pais].filter(Boolean).join(', '),
+        })),
+      );
     }
 
     if (paquete.hotel) {
@@ -966,12 +635,15 @@ export class PaqueteExcelTemplate {
     > = [
       ['Cliente', ''],
       ['Título', paquete.titulo],
-      ['Precio Total', this.formatPrice(paquete.precio_total, paquete.moneda)],
+      ['Precio Total', formatearPrecio(paquete.precio_total, paquete.moneda)],
       // Desglose: Precio por persona solo si personas está definido
       paquete.personas && paquete.personas > 0
         ? [
             'Precio por Persona',
-            this.formatPrice(paquete.precio_total / paquete.personas, paquete.moneda),
+            formatearPrecio(
+              paquete.precio_total / paquete.personas,
+              paquete.moneda,
+            ),
           ]
         : null,
       // Personas solo si está definido
@@ -983,26 +655,32 @@ export class PaqueteExcelTemplate {
         : null,
       // Precio vuelo solo si tiene valor
       paquete.precio_vuelo && paquete.precio_vuelo > 0
-        ? ['Precio Vuelo', this.formatPrice(paquete.precio_vuelo, paquete.moneda)]
+        ? [
+            'Precio Vuelo',
+            formatearPrecio(paquete.precio_vuelo, paquete.moneda),
+          ]
         : null,
       // Precio hospedaje solo si tiene valor
       paquete.precio_hospedaje && paquete.precio_hospedaje > 0
-        ? ['Precio Hospedaje', this.formatPrice(paquete.precio_hospedaje, paquete.moneda)]
+        ? [
+            'Precio Hospedaje',
+            formatearPrecio(paquete.precio_hospedaje, paquete.moneda),
+          ]
         : null,
       // Descuento solo si es mayor a 0
       paquete.descuento && paquete.descuento > 0
-        ? ['Descuento', this.formatPrice(paquete.descuento, paquete.moneda)]
+        ? ['Descuento', formatearPrecio(paquete.descuento, paquete.moneda)]
         : null,
       // Anticipo solo si tiene valor
       paquete.anticipo && paquete.anticipo > 0
-        ? ['Anticipo', this.formatPrice(paquete.anticipo, paquete.moneda)]
+        ? ['Anticipo', formatearPrecio(paquete.anticipo, paquete.moneda)]
         : null,
       ['Duración', `${paquete.duracion_dias} días`],
       [
         'Sitio Web',
         {
           text: 'Ver paquete online',
-          hyperlink: this.generateWebsiteUrl(paquete.codigoUrl),
+          hyperlink: this.urlDelPaquete(paquete.codigoUrl),
         },
       ],
       ['Origen', paquete.origen],
@@ -1022,7 +700,12 @@ export class PaqueteExcelTemplate {
 
     // Filtrar campos null (los opcionales sin valor)
     customFields
-      .filter((field): field is [string, string | { text: string; hyperlink: string }] => field !== null)
+      .filter(
+        (
+          field,
+        ): field is [string, string | { text: string; hyperlink: string }] =>
+          field !== null,
+      )
       .forEach(([field, value]) => {
         const isHighlight = false;
 
@@ -1056,11 +739,15 @@ export class PaqueteExcelTemplate {
     this.addModernSection('ALOJAMIENTO');
 
     this.addInfoCard('', 'Nombre del Hotel', hotel.nombre);
-    this.addInfoCard('', 'Calificación', this.getStarRating(hotel.estrellas));
+    this.addInfoCard(
+      '',
+      'Calificación',
+      calificacionEnEstrellas(hotel.estrellas),
+    );
     this.addInfoCard(
       '',
       'Total de Calificaciones',
-      this.formatNumber(hotel.total_calificaciones),
+      agruparNumero(hotel.total_calificaciones),
     );
 
     this.addSectionSpacer();
@@ -1086,14 +773,20 @@ export class PaqueteExcelTemplate {
 
   private addModernFooter(): void {
     this.currentRow += 3;
-    const palette = PaqueteExcelTemplate.COLORS;
+    const palette = PALETA;
 
     // Llamada a acción
     this.worksheet.mergeCells(`A${this.currentRow}:D${this.currentRow}`);
     const ctaCell = this.worksheet.getCell(`A${this.currentRow}`);
-    ctaCell.value = '🎯 ¿Listo para reservar? Contáctanos hoy y asegura tu aventura';
+    ctaCell.value =
+      '🎯 ¿Listo para reservar? Contáctanos hoy y asegura tu aventura';
     ctaCell.style = {
-      font: { name: 'Segoe UI', size: 12, bold: true, color: { argb: palette.primary } },
+      font: {
+        name: 'Segoe UI',
+        size: 12,
+        bold: true,
+        color: { argb: palette.primary },
+      },
       alignment: { horizontal: 'center', vertical: 'middle' },
       fill: { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF9E6' } },
     };
@@ -1126,9 +819,15 @@ export class PaqueteExcelTemplate {
     // Términos y validez
     this.worksheet.mergeCells(`A${this.currentRow}:D${this.currentRow}`);
     const termsCell = this.worksheet.getCell(`A${this.currentRow}`);
-    termsCell.value = '📋 Cotización válida por 15 días. Sujeto a disponibilidad y cambios en tarifas.';
+    termsCell.value =
+      '📋 Cotización válida por 15 días. Sujeto a disponibilidad y cambios en tarifas.';
     termsCell.style = {
-      font: { name: 'Segoe UI', size: 9, italic: true, color: { argb: palette.textMuted } },
+      font: {
+        name: 'Segoe UI',
+        size: 9,
+        italic: true,
+        color: { argb: palette.textMuted },
+      },
       alignment: { horizontal: 'center', vertical: 'middle' },
     };
     this.worksheet.getRow(this.currentRow).height = 20;
@@ -1137,69 +836,18 @@ export class PaqueteExcelTemplate {
     // Copyright
     this.worksheet.mergeCells(`A${this.currentRow}:D${this.currentRow}`);
     const footerCell = this.worksheet.getCell(`A${this.currentRow}`);
-    footerCell.value = '© 2025 Viadca - Expertos en crear experiencias inolvidables';
+    footerCell.value =
+      '© 2025 Viadca - Expertos en crear experiencias inolvidables';
     footerCell.style = {
       font: {
         name: 'Segoe UI',
         size: 9,
         italic: true,
-        color: { argb: PaqueteExcelTemplate.COLORS.textMuted },
+        color: { argb: PALETA.textMuted },
       },
       alignment: { horizontal: 'center' as const, vertical: 'middle' as const },
     };
     this.worksheet.getRow(this.currentRow).height = 25;
-  }
-
-  private getStarRating(stars: number): string {
-    if (!stars || stars === 0) return 'Sin calificación';
-    return `${stars}/5 estrellas`;
-  }
-
-  private formatNumber(num: number | string): string {
-    if (!num) return '0';
-    const number = typeof num === 'string' ? parseInt(num) : num;
-    return number.toLocaleString('es-ES');
-  }
-
-  private formatPriceBreakdown(paquete: Paquete): string {
-    const parts: string[] = [];
-
-    if (paquete.precio_total) {
-      parts.push(`Total: $${paquete.precio_total.toLocaleString('es-ES')}`);
-    }
-
-    if (paquete.precio_vuelo && paquete.precio_vuelo > 0) {
-      parts.push(`Vuelo: $${paquete.precio_vuelo.toLocaleString('es-ES')}`);
-    }
-
-    if (paquete.precio_hospedaje && paquete.precio_hospedaje > 0) {
-      parts.push(
-        `Hospedaje: $${paquete.precio_hospedaje.toLocaleString('es-ES')}`,
-      );
-    }
-
-    if (paquete.descuento && paquete.descuento > 0) {
-      parts.push(`Descuento: $${paquete.descuento.toLocaleString('es-ES')}`);
-    }
-
-    if (paquete.anticipo && paquete.anticipo > 0) {
-      parts.push(`Anticipo: $${paquete.anticipo.toLocaleString('es-ES')}`);
-    }
-
-    return parts.join(', ');
-  }
-
-  private formatPrice(price: number | null, moneda: string = 'MXN'): string {
-    if (!price || price <= 0) return 'No especificado';
-    
-    // Determinar el símbolo de moneda
-    const simboloMoneda = moneda === 'USD' ? 'USD $' : '$';
-    
-    return `${simboloMoneda}${price.toLocaleString('es-ES')} ${moneda}`;
-  }
-
-  private generateWebsiteUrl(codigoUrl: string): string {
-    return `https://www.viadca.app/paquetes/${codigoUrl}`;
   }
 
   async generateBuffer(): Promise<Buffer> {
@@ -1250,7 +898,7 @@ export class PaqueteExcelTemplate {
   }
 
   private addConditionalFormatting(): void {
-    const palette = PaqueteExcelTemplate.COLORS;
+    const palette = PALETA;
 
     this.worksheet.addConditionalFormatting({
       ref: 'C:C',
@@ -1341,11 +989,12 @@ export class PaqueteExcelTemplate {
     paquete: Paquete,
     formattedData: any,
     clienteName?: string,
+    urlBasePublica: string = URL_PUBLICA_POR_DEFECTO,
   ): Promise<
     | { template: PaqueteExcelTemplate; buffer: Buffer }
     | { error: string; errors: string[] }
   > {
-    const template = new PaqueteExcelTemplate();
+    const template = new PaqueteExcelTemplate(urlBasePublica);
 
     const validation = template.validatePackageData(paquete);
     if (!validation.isValid) {
@@ -1369,7 +1018,7 @@ export class PaqueteExcelTemplate {
     secondary: string;
     accent: string;
   } {
-    const palette = PaqueteExcelTemplate.COLORS;
+    const palette = PALETA;
     const colorSchemes: {
       [key: string]: { primary: string; secondary: string; accent: string };
     } = {
@@ -1398,8 +1047,8 @@ export class PaqueteExcelTemplate {
   }
 
   private addClientInfo(clienteName: string): void {
-    const styles = this.getStyles();
-    const palette = PaqueteExcelTemplate.COLORS;
+    const styles = estilos();
+    const palette = PALETA;
 
     this.worksheet.mergeCells(`A${this.currentRow}:D${this.currentRow}`);
     const clientCell = this.worksheet.getCell(`A${this.currentRow}`);
@@ -1420,14 +1069,14 @@ export class PaqueteExcelTemplate {
         horizontal: 'center' as const,
         vertical: 'middle' as const,
       },
-      border: this.getSubtleBorders(),
+      border: bordesSutiles(),
     };
     this.worksheet.getRow(this.currentRow).height = 30;
     this.currentRow += 2;
   }
 
   private createDetailsWorksheet(paquete: Paquete, clienteName?: string): void {
-    const palette = PaqueteExcelTemplate.COLORS;
+    const palette = PALETA;
     const detailsWorksheet = this.workbook.addWorksheet(
       'Detalles del Paquete',
       {
@@ -1513,7 +1162,11 @@ export class PaqueteExcelTemplate {
         bold: true,
         color: { argb: palette.primary },
       },
-      alignment: { horizontal: 'left' as const, vertical: 'middle' as const, indent: 1 },
+      alignment: {
+        horizontal: 'left' as const,
+        vertical: 'middle' as const,
+        indent: 1,
+      },
     };
     detailsWorksheet.getRow(currentDetailRow).height = 28;
     currentDetailRow += 3;
@@ -1564,7 +1217,7 @@ export class PaqueteExcelTemplate {
 
     // Footer mejorado
     currentDetailRow += 2;
-    detailsWorksheet.getCell(`A${currentDetailRow}`).value = 
+    detailsWorksheet.getCell(`A${currentDetailRow}`).value =
       `📞 ${PaqueteExcelTemplate.DEFAULT_CONTACT.phone}  •  ✉️ ${PaqueteExcelTemplate.DEFAULT_CONTACT.email}  •  🌐 ${PaqueteExcelTemplate.DEFAULT_CONTACT.website}`;
     detailsWorksheet.getCell(`A${currentDetailRow}`).style = {
       font: {
@@ -1577,7 +1230,8 @@ export class PaqueteExcelTemplate {
     detailsWorksheet.getRow(currentDetailRow).height = 20;
     currentDetailRow += 1;
 
-    detailsWorksheet.getCell(`A${currentDetailRow}`).value = '© 2025 Viadca - Expertos en crear experiencias inolvidables';
+    detailsWorksheet.getCell(`A${currentDetailRow}`).value =
+      '© 2025 Viadca - Expertos en crear experiencias inolvidables';
     detailsWorksheet.getCell(`A${currentDetailRow}`).style = {
       font: {
         name: 'Segoe UI',
@@ -1597,7 +1251,7 @@ export class PaqueteExcelTemplate {
     color?: string,
   ): number {
     let currentRow = startRow;
-    const palette = PaqueteExcelTemplate.COLORS;
+    const palette = PALETA;
 
     // Título de sección más limpio
     worksheet.getCell(`A${currentRow}`).value = title;
@@ -1653,7 +1307,7 @@ export class PaqueteExcelTemplate {
     // Formula: caracteres / 75 (más generoso) * 18 pixeles por línea
     // Altura mínima: 35px (con margen), Altura máxima: 400px
     const rowHeight = Math.max(
-      35,  // Altura mínima aumentada para dar margen
+      35, // Altura mínima aumentada para dar margen
       Math.min(Math.ceil(content.length / 75) * 18, 400), // Más generoso y mayor límite
     );
     worksheet.getRow(currentRow).height = rowHeight;
@@ -1668,7 +1322,7 @@ export class PaqueteExcelTemplate {
     itinerarios: any[],
   ): number {
     let currentRow = startRow;
-    const palette = PaqueteExcelTemplate.COLORS;
+    const palette = PALETA;
 
     // Título de sección
     worksheet.getCell(`A${currentRow}`).value = 'ITINERARIO DETALLADO';
