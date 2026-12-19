@@ -1112,7 +1112,7 @@ La fase cara: `paquetes` (1,601 líneas), `usuarios`, la plantilla de Excel
 | --- | --- | --- |
 | Separar `users` de `auth` | ✅ hecho | Se adelantó a la Fase 3, junto con `mayoristas` y `contacto` en cuatro capas. No había import circular: el acoplamiento era que cinco módulos importaban `UsuariosModule` solo por los guards. |
 | Desacoplar `PdfService` | ✅ hecho | Ya no inyecta `Repository<Paquete>`: recibe el paquete cargado. `PdfModule` dejó de registrar `TypeOrmModule`. |
-| Dividir `paquete-excel.template.ts` | 🚧 **1.767 → 607** | Salieron la paleta, los estilos, el formateo (38 pruebas), la segunda hoja del libro (363), los textos y contacto (60), las primitivas de dibujo (207) y la cabecera con el pie (329). Lo que queda es el armazón, hilado por un único cursor de fila. |
+| Dividir `paquete-excel.template.ts` | ✅ hecho | **1.767 → 203**, en ocho módulos: estilos (354), hoja de detalles (363), cabecera y pie (327), primitivas de dibujo (205), secciones de contenido (185), formateo (165), el libro (158) y marca (60). Con la salida intacta: las cinco instantáneas pasaron sin tocarlas en los cinco cortes. |
 | Descomponer `paquetes.service.ts` | ✅ hecho | **1.601 → 191.** Primero salieron las reglas de acceso, las imágenes, las fechas, los valores por defecto y los campos actualizables; luego los 7 repositorios se fueron tras dos puertos. Eso lo dejó en 1.416, y ahí se acabó lo que da de sí extraer: el resto era coordinación. El último paso fue partirlo en un caso de uso por archivo, siguiendo la costura que ya marcaban los dos controladores. De paso se fueron 114 líneas de código muerto (`remove`, `findAllPaquetes`, `removeImage`), que ya lo estaba en `main`. |
 
 **Requisito previo, no negociable:** cobertura de pruebas sobre el
@@ -1151,6 +1151,24 @@ de `domain/`):
 | `application/imagenes-paquete.service.ts` | 260 | Imágenes y Cloudinary. |
 | `application/cache-paquetes.service.ts` | 38 | Invalidación del listado público. |
 | `domain/` (8 archivos) | 518 | Reglas puras, sin Nest ni TypeORM. |
+
+**El patrón que acabó usándose en todo el módulo de Excel**, y que no era el
+previsto: cada función **recibe la fila en la que empieza y devuelve en cuál
+termina**. Lo natural parecía una clase dueña del cursor y la hoja, pero eso
+obligaba a reescribir los 184 sitios que tocaban `this.currentRow` y
+`this.worksheet`. El trato de la fila por parámetro salía casi gratis —15
+llamadas— y ya estaba en uso en la hoja de detalles. Cuando al final quedaban
+solo 65 sitios y la clase volvía a ser viable, ya no era la respuesta: habría
+metido un segundo patrón donde el módulo entero usaba uno.
+
+**Código muerto retirado en la fase: 334 líneas**, todas muertas ya en `main`. De
+`paquetes`: `remove` (82), `findAllPaquetes` (29), `removeImage` (3). Del Excel:
+`addClientInfo` (34), `getColorsByCategory` (23), `buildModernItinerario` (23),
+`addRichTextContent` (12), `addCustomDataValidation` (10), `addAdvancedMetadata`
+(8), `addSimpleChart` (7), `generatePDF` (3). Las dos secciones de Excel las
+destapó el linter al quedarse como imports sin usar tras extraerlas: **la hoja
+principal nunca ha pintado un itinerario ni los datos del cliente**. El
+itinerario sí sale, pero en la segunda hoja.
 
 Dos siguen por encima de 300: `paquetes-publico.service.ts` (321) y el
 controlador (359). El primero se partiría sacando `findAllForUser`; el segundo
