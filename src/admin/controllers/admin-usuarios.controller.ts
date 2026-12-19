@@ -16,7 +16,7 @@ import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import type { Cache } from 'cache-manager';
 import { UsuariosService } from '../../usuarios/usuarios.service';
 import { UpdateUsuarioRolDto } from '../../usuarios/dto/update-usuario-rol.dto';
-import { AdminGuard } from '../../usuarios/guards/admin.guard';
+import { AdminGuard } from '../../auth/guards/admin.guard';
 import { CacheInterceptor, /* CacheKey,*/ CacheTTL } from '@nestjs/cache-manager';
 import { Throttle, SkipThrottle } from '@nestjs/throttler';
 import { PaginationDto } from '../../paquetes/dto/pagination.dto';

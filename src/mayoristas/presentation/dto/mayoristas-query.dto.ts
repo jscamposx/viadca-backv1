@@ -1,5 +1,5 @@
 import { IsOptional, IsString } from 'class-validator';
-import { PaginationDto } from '../../paquetes/dto/pagination.dto';
+import { PaginationDto } from '../../../paquetes/dto/pagination.dto';
 
 /**
  * Filtros del listado paginado de mayoristas.

@@ -31,9 +31,9 @@ import { PaquetesQueryDto } from './dto/paquetes-query.dto';
 import { LargePayloadInterceptor } from '../utils/large-payload.interceptor';
 import { ExcelService } from '../excel/excel.service';
 import { PdfService } from '../pdf/pdf.service';
-import { OptionalAuthGuard } from '../usuarios/guards/optional-auth.guard';
-import { AdminGuard } from '../usuarios/guards/admin.guard';
-import { AuthGuard } from '../usuarios/guards/auth.guard';
+import { OptionalAuthGuard } from '../auth/guards/optional-auth.guard';
+import { AdminGuard } from '../auth/guards/admin.guard';
+import { AuthGuard } from '../auth/guards/auth.guard';
 import { Throttle, SkipThrottle } from '@nestjs/throttler';
 import { CacheInterceptor, CacheKey, CacheTTL } from '@nestjs/cache-manager';
 

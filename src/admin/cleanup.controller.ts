@@ -8,7 +8,7 @@ import {
   UseInterceptors,
 } from '@nestjs/common';
 import { CleanupService } from '../common/services/cleanup.service';
-import { AdminGuard } from '../usuarios/guards/admin.guard';
+import { AdminGuard } from '../auth/guards/admin.guard';
 import { Throttle, SkipThrottle } from '@nestjs/throttler';
 import { CacheInterceptor, CacheKey, CacheTTL } from '@nestjs/cache-manager';
 

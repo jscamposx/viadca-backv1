@@ -2,7 +2,7 @@ import { IsString, IsNotEmpty, MaxLength } from 'class-validator';
 import {
   IsNoSQLInjection,
   IsCleanText,
-} from '../../common/validators/security.validator';
+} from '../../../common/validators/security.validator';
 
 export class CreateMayoristaDto {
   @IsString({ message: 'El nombre debe ser una cadena de texto' })

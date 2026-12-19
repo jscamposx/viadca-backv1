@@ -1,6 +1,6 @@
 import { ConfigService } from '@nestjs/config';
 import { v2 as cloudinary } from 'cloudinary';
-import { CloudinaryConfig } from '../core/config';
+import { CloudinaryConfig } from '../../core/config';
 
 export const CloudinaryProvider = {
   provide: 'Cloudinary',

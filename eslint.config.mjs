@@ -77,16 +77,17 @@ export default tseslint.config(
     ignores: [
       'src/shared/**',
       'src/infrastructure/**',
-      // `app.module.ts` registra `InfrastructureModule`: es el punto de
-      // composición, el único sitio donde conocer los adaptadores es correcto.
-      'src/app.module.ts',
-      // `src/cloudinary/` ES la integración con Cloudinary; que importe el SDK
-      // no es una violación, es su trabajo. Lo que falta es moverla a
-      // `infrastructure/`, y eso es la Fase 3 (módulo `media`): su
-      // `upload.controller.ts` es presentación, así que la carpeta no se puede
-      // mover entera sin partirla antes. Mientras tanto, queda excluida y el
-      // adaptador ya la envuelve, así que nadie más la toca.
-      'src/cloudinary/**',
+      // Los `*.module.ts` son los puntos de composición: es ahí donde se
+      // declara qué implementación resuelve cada puerto
+      // (`{ provide: StoragePort, useClass: CloudinaryStorageAdapter }`), así
+      // que son el único sitio donde importar de `infrastructure/` es
+      // correcto. Incluye `app.module.ts`, que registra
+      // `InfrastructureModule`, y el `.module.ts` de cada módulo con capas
+      // propias, como `contacto` y `mayoristas`.
+      //
+      // Lo que la regla sigue impidiendo, que es lo que importa: que un
+      // controlador o un caso de uso inyecten el adaptador en vez del puerto.
+      'src/**/*.module.ts',
     ],
     rules: {
       'no-restricted-imports': [

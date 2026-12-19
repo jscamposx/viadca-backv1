@@ -1,9 +1,10 @@
 import { Global, Module } from '@nestjs/common';
-import { CloudinaryModule } from '../cloudinary/cloudinary.module';
 import { StoragePort } from '../shared/ports/storage.port';
 import { MailerPort } from '../shared/ports/mailer.port';
 import { CachePort } from '../shared/ports/cache.port';
 import { CloudinaryStorageAdapter } from './storage/cloudinary-storage.adapter';
+import { CloudinaryProvider } from './storage/cloudinary.config';
+import { CloudinaryService } from './storage/cloudinary.service';
 import { NodemailerMailerAdapter } from './mail/nodemailer-mailer.adapter';
 import { CacheManagerAdapter } from './cache/cache-manager.adapter';
 
@@ -20,8 +21,11 @@ import { CacheManagerAdapter } from './cache/cache-manager.adapter';
  */
 @Global()
 @Module({
-  imports: [CloudinaryModule],
   providers: [
+    // Internos: nadie fuera de este módulo los inyecta, y por eso no se
+    // exportan. El resto de la aplicación pide `StoragePort`.
+    CloudinaryProvider,
+    CloudinaryService,
     { provide: StoragePort, useClass: CloudinaryStorageAdapter },
     { provide: MailerPort, useClass: NodemailerMailerAdapter },
     { provide: CachePort, useClass: CacheManagerAdapter },
