@@ -26,13 +26,22 @@ import {
 } from '@nestjs/cache-manager';
 import { MayoristasQueryDto } from './dto/mayoristas-query.dto';
 
+/**
+ * Todo lo que cuelga de `admin/mayoristas` exige token válido **y** rol de
+ * administrador.
+ *
+ * Mismo motivo que en `PaquetesController`: con el guard repetido método a
+ * método, cuatro rutas `GET` se quedaron sin él. En la clase, la próxima ruta
+ * nace cerrada. Aquí no hay ninguna ruta pública: los mayoristas no se enseñan
+ * al visitante anónimo por ninguna vía.
+ */
 @Controller('admin/mayoristas')
+@UseGuards(AdminGuard)
 @Throttle({ default: { limit: 600, ttl: 60_000 } })
 export class MayoristasController {
   constructor(private readonly mayoristasService: MayoristasService) {}
 
   @Post()
-  @UseGuards(AdminGuard)
   @HttpCode(HttpStatus.CREATED)
   @SkipThrottle()
   create(@Body(ValidationPipe) createMayoristaDto: CreateMayoristaDto) {
@@ -72,7 +81,6 @@ export class MayoristasController {
   }
 
   @Patch(':id')
-  @UseGuards(AdminGuard)
   @SkipThrottle()
   update(
     @Param('id', ParseUUIDPipe) id: string,
@@ -82,7 +90,6 @@ export class MayoristasController {
   }
 
   @Delete(':id')
-  @UseGuards(AdminGuard)
   @HttpCode(HttpStatus.NO_CONTENT)
   @SkipThrottle()
   async remove(@Param('id', ParseUUIDPipe) id: string) {
@@ -94,7 +101,6 @@ export class MayoristasController {
   }
 
   @Patch(':id/restore')
-  @UseGuards(AdminGuard)
   @HttpCode(HttpStatus.OK)
   @SkipThrottle()
   async restore(@Param('id', ParseUUIDPipe) id: string) {
@@ -114,7 +120,6 @@ export class MayoristasController {
   }
 
   @Delete(':id/hard')
-  @UseGuards(AdminGuard)
   @HttpCode(HttpStatus.NO_CONTENT)
   @SkipThrottle()
   async hardDelete(@Param('id', ParseUUIDPipe) id: string) {

@@ -171,10 +171,10 @@ describe('las rutas reales que optan por cachear', () => {
   });
 
   /**
-   * El listado de administración no lleva `@UseGuards`: hoy responde sin
-   * autenticación, y es un defecto anterior a este trabajo. Mientras siga así,
-   * cachearlo convertiría una fuga en una fuga servida por terceros. Esta
-   * prueba existe para que nadie se lo ponga «de paso».
+   * El listado de administración exige `AdminGuard` (en la clase), pero eso no
+   * lo hace cacheable: su cuerpo solo lo puede ver un administrador, así que
+   * una política de caché lo dejaría en manos de cualquier intermediario que
+   * esté por el camino. Esta prueba existe para que nadie se la ponga «de paso».
    */
   it.each([
     ['findAll'],

@@ -136,7 +136,22 @@ export class PaquetesPublicController {
   }
 }
 
+/**
+ * Todo lo que cuelga de `admin/paquetes` exige token válido **y** rol de
+ * administrador.
+ *
+ * El guard va en la clase y no en cada método a propósito: hasta ahora estaba
+ * repetido método a método y seis rutas `GET` se quedaron sin él —`findAll`
+ * devolvía el catálogo entero, privados incluidos, a cualquiera—. Puesto arriba,
+ * una ruta nueva nace cerrada en lugar de nacer abierta y depender de que alguien
+ * se acuerde del decorador.
+ *
+ * No hay en este controlador ninguna ruta que deba seguir siendo pública: el
+ * catálogo que consume el visitante anónimo vive en `PaquetesPublicController`,
+ * que es otra clase.
+ */
 @Controller('admin/paquetes')
+@UseGuards(AdminGuard)
 @Throttle({ default: { limit: 600, ttl: 60_000 } })
 export class PaquetesController {
   private readonly logger = new Logger(PaquetesController.name);
@@ -159,7 +174,6 @@ export class PaquetesController {
   }
 
   @Post()
-  @UseGuards(AdminGuard)
   @HttpCode(HttpStatus.CREATED)
   @UseInterceptors(LargePayloadInterceptor)
   @SkipThrottle()
@@ -184,7 +198,6 @@ export class PaquetesController {
   }
 
   @Post(':id/imagenes')
-  @UseGuards(AdminGuard)
   @HttpCode(HttpStatus.CREATED)
   @SkipThrottle()
   createImage(
@@ -227,7 +240,6 @@ export class PaquetesController {
   }
 
   @Patch('/:id')
-  @UseGuards(AdminGuard)
   @UseInterceptors(LargePayloadInterceptor)
   @SkipThrottle()
   async update(
@@ -250,7 +262,6 @@ export class PaquetesController {
   }
 
   @Delete(':id')
-  @UseGuards(AdminGuard)
   @HttpCode(HttpStatus.NO_CONTENT)
   @SkipThrottle()
   async remove(@Param('id', ParseUUIDPipe) id: string) {
@@ -262,7 +273,6 @@ export class PaquetesController {
   }
 
   @Patch(':id/restore')
-  @UseGuards(AdminGuard)
   @HttpCode(HttpStatus.OK)
   @SkipThrottle()
   async restore(@Param('id', ParseUUIDPipe) id: string) {
@@ -282,7 +292,6 @@ export class PaquetesController {
   }
 
   @Get('custom/hoteles')
-  @UseGuards(AdminGuard)
   @SkipThrottle()
   // Devuelve SOLO los hoteles personalizados (isCustom=true) y datos mínimos del paquete
   async getCustomHotels() {
@@ -290,7 +299,6 @@ export class PaquetesController {
   }
 
   @Delete(':id/hard')
-  @UseGuards(AdminGuard)
   @HttpCode(HttpStatus.NO_CONTENT)
   @SkipThrottle()
   async hardDelete(@Param('id', ParseUUIDPipe) id: string) {
