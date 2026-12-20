@@ -1,11 +1,18 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
 import * as PDFDocument from 'pdfkit';
 import { Paquete } from '../paquetes/entidades/paquete.entity';
 import * as path from 'path';
 import * as fs from 'fs';
+import { Limitador } from '../common/concurrency/limitador';
+import { LIMITADOR_EXPORTACIONES } from '../common/concurrency/concurrency.module';
 
 @Injectable()
 export class PdfService {
+  constructor(
+    @Inject(LIMITADOR_EXPORTACIONES)
+    private readonly limitador: Limitador,
+  ) {}
+
   // Colores del diseño - paleta Azul Profesional
   private readonly COLORS = {
     primary: '#1E3A8A',
@@ -23,8 +30,17 @@ export class PdfService {
    * Que lo hiciera significaba que `PdfModule` alcanzaba los datos de otro
    * módulo para una sola consulta, y que generar un PDF no se podía probar sin
    * base de datos. Ahora recibe el paquete ya cargado: solo maqueta.
+   *
+   * Esta ruta era la más desprotegida de las dos exportaciones: `GET pdf/:id`
+   * lleva `@SkipThrottle()`, y el `QueueInterceptor` solo encolaba métodos
+   * mutadores, así que no la frenaba nada. El limitador es protección nueva
+   * aquí, no un reemplazo.
    */
   async generarCotizacionPDF(paquete: Paquete): Promise<Buffer> {
+    return this.limitador.ejecutar(() => this.maquetar(paquete));
+  }
+
+  private maquetar(paquete: Paquete): Promise<Buffer> {
     return new Promise((resolve, reject) => {
       const doc = new PDFDocument({
         size: 'LETTER',

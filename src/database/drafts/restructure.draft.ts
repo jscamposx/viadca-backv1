@@ -76,16 +76,17 @@ export class RestructureDraft implements MigrationInterface {
     // `usuarioId` guardaba un uuid en un `int`, así que el histórico no es
     // interpretable y no hay nada que preservar.
     //
-    // ⚠️ REQUISITO DE ORDEN, no opcional: esta tabla la escribe el
-    // `QueueInterceptor` global. Si se borra mientras el interceptor sigue
-    // activo, la aplicación falla en la primera petición que intente
-    // registrar. Antes de ejecutar esta migración hay que retirar el
-    // interceptor y la entidad `QueueTaskHistory` (tarea de la Fase 5).
+    // ✅ REQUISITO DE ORDEN, ya cumplido: esta tabla la escribía el
+    // `QueueInterceptor` global, y borrarla con el interceptor activo habría
+    // roto la primera petición que intentara registrar. La Fase 5 retiró el
+    // interceptor, el `RequestQueueService`, la entidad `QueueTaskHistory` y
+    // los cinco endpoints de `/admin/queue`, así que ya no queda nada en la
+    // aplicación que escriba aquí. Este `DROP` es ahora la última pieza.
     //
-    // Consecuencia para `entities-snake-case.patch`: los cambios que hacía
-    // sobre `usuarioId` (entidad, TaskMetadata, DTOs de filtro) sobran una vez
-    // que la tabla y el interceptor desaparecen. Hay que regenerar el parche
-    // sin esos trozos, o aplicarlos y borrarlos después junto con el módulo.
+    // Pendiente para `entities-snake-case.patch`: los cambios que hacía sobre
+    // `usuarioId` (entidad, TaskMetadata, DTOs de filtro) tocan archivos que ya
+    // no existen, así que **el parche no aplica tal cual** y hay que
+    // regenerarlo sin esos trozos.
     await queryRunner.query(`DROP TABLE IF EXISTS \`queue_task_history\``);
 
     // ═══════════════════════════════════════════════════════════════

@@ -56,21 +56,22 @@ Este documento presenta un **diagnóstico técnico basado en evidencia directa d
 ## 1. Métricas del estado actual
 
 Medidas sobre el repositorio, no estimadas. La columna «Hoy» corresponde al
-estado tras la Fase 0.
+estado tras la Fase 5, no al de la Fase 0: las filas que ninguna fase ha tocado
+lo dicen en su propia lectura.
 
 | Indicador | Al auditar | Hoy | Lectura |
 | --- | --- | --- | --- |
-| Archivos fuente en `src/` | 83 `.ts` (~10,411 líneas) | **92 `.ts` (12,133 líneas)** | Creció: la Fase 0 añadió config, seguridad y herramientas de BD. La descomposición aún no ha empezado. |
-| Archivo más grande | `paquete-excel.template.ts` (1,766) | **1,767** (sin tocar) | Sigue mezclando datos, diseño, estilos y streaming. |
-| Servicio principal | `paquetes.service.ts` (1,558, 10 dependencias) | **1,601** | *God Class* intacta. Creció con las listas blancas y la invalidación de caché: **la Fase 0 la empeoró en tamaño a cambio de cerrar agujeros**. Es el objetivo de la Fase 3. |
-| Otros sobredimensionados | `usuarios.service.ts` (539), `email.service.ts` (449), `request-queue.service.ts` (416), `paquetes.controller.ts` (351), `mayoristas.service.ts` (329), `cleanup.service.ts` (297) | 504 · 451 · 416 · 333 · 358 · 340 | Prácticamente igual. No era el objetivo de la Fase 0. |
-| `app.module.ts` | 238 | **122** | Casi a la mitad: la config salió a `core/config` y la lista de entidades a `autoLoadEntities`. |
+| Archivos fuente en `src/` | 83 `.ts` (~10,411 líneas) | **135 `.ts` (14,047 líneas)** | Más archivos y más líneas, y es lo esperado: descomponer dos archivos de 1,400 y 1,767 líneas en veinte produce más archivos y añade las cabeceras de cada uno. Lo que bajó es el tamaño del archivo típico, que es lo que se quería. |
+| Archivo más grande | `paquete-excel.template.ts` (1,766) | **`usuarios.service.ts` (495)** | La plantilla de Excel pasó de 1,767 a **203** repartida en ocho módulos. El mayor de todo `src/` es ahora un tercio de lo que medía el peor, y es un servicio que nadie ha tocado aún. |
+| Servicio principal | `paquetes.service.ts` (1,558, 10 dependencias) | **191** | De 1,416 a 191: solo ciclo de vida (`softDelete`, `restore`, `hardDelete`, `createImage`). El resto salió a los ocho servicios de `paquetes/application/`. |
+| Otros sobredimensionados | `usuarios.service.ts` (539), `email.service.ts` (449), `request-queue.service.ts` (416), `paquetes.controller.ts` (351), `mayoristas.service.ts` (329), `cleanup.service.ts` (297) | 495 · 459 · **borrado** · 359 · 150 · 340 | `request-queue.service.ts` desapareció entero en la Fase 5 y `mayoristas.service.ts` bajó a 150. Los otros cuatro siguen pendientes: no han sido objetivo de ninguna fase todavía. |
+| `app.module.ts` | 238 | **136** | Casi a la mitad: la config salió a `core/config` y la lista de entidades a `autoLoadEntities`. Subió algo desde los 122 de la Fase 0 por los módulos añadidos después, y bajó un interceptor global al retirarse la cola. |
 | Entidades compartidas vs. locales | 8 en `src/entities/` + 1 en `paquetes/entidades/` | Igual | Sin límites de agregado. |
 | Acceso directo a repositorios ajenos | `PaquetesModule` (7), `CleanupModule` (4), `UsuariosModule` (2), `MayoristasModule` (2), `PdfModule` (1) | **`PaquetesService` 7 → 1** (solo el suyo), `PdfModule` 1 → **0**, `MayoristasService` y `ContactoService` → **0** | Fases 3 y 4. Quedan `CleanupModule` (4) y `UsuariosModule` (2). |
 | Instancias de `CacheModule.register` | **6** | **1** | Una sola caché global, TTL en milisegundos. |
 | Llamadas a `console.*` en `src/` | **70** | **0** en código de aplicación (20 en scripts de terminal, donde son la interfaz) | Incluía volcados de payload y trazas de autorización con `userId`. |
 | Accesos a `process.env` | **8** archivos | **1** (`app.module.ts`, para `envFilePath`: se necesita antes de que exista la config) | Centralizado y validado con zod. |
-| Archivos de test | 2 en `test/`, 0 en `src/`; jest no descubría ninguno | **4 suites, 72 pruebas** | El spec que no se ejecutaba resultó estar roto. |
+| Archivos de test | 2 en `test/`, 0 en `src/`; jest no descubría ninguno | **19 suites, 332 pruebas** (5 snapshots) | Las de caracterización son las que han encontrado fallos reales: el arnés del Excel destapó, en su primera ejecución, que un refactor mío había roto toda la exportación. |
 | Migraciones de base de datos | 0; `data-source.ts` inexistente | DataSource, scripts y sondeos listos; **0 migraciones escritas** | La reestructuración es la Fase 1. |
 
 ---
@@ -1209,17 +1210,97 @@ leerlo.
 
 ---
 
-### Fase 5 — Concurrencia y recursos
+### Fase 5 — Concurrencia y recursos 🔄
 
-| Acción | Detalle |
+| Acción | Estado |
 | --- | --- |
-| Retirar el `QueueInterceptor` global | Hoy encola **todas** las peticiones, incluidas las ligeras. Sustituirlo por `p-limit` en las tareas pesadas (exportaciones, imágenes). **Adelantado: es requisito previo de la Fase 1**, porque esa migración elimina la tabla que el interceptor escribe. |
-| `Cache-Control` | La caché en memoria ya está unificada; falta la capa HTTP. |
-| Acotar listados grandes | `limit` no tiene tope y `noPagination=true` devuelve la tabla entera. Limitar solo uno no protege de nada: es una sola decisión. |
+| Acotar listados grandes | ✅ `limit` tope 100, `noPagination` tope 1000. Se comprueba entre contar y traer: el conteo ya está hecho, así que no cuesta una consulta extra, y corta antes de cargar las filas en memoria, que es justo lo que se quería impedir. |
+| Retirar el `QueueInterceptor` global | ✅ Retirado entero, con su servicio, su módulo, su entidad y los cinco endpoints de `/admin/queue`. Sustituido por un limitador propio en las tareas pesadas. |
+| `Cache-Control` | ⏳ La caché en memoria ya está unificada; falta la capa HTTP. |
+
+#### Lo que la cola hacía de verdad, que no era lo que esta tabla decía
+
+La acción decía «hoy encola **todas** las peticiones, incluidas las ligeras».
+Es falso, y conviene dejarlo escrito porque cambia qué había que proteger.
+`queue.interceptor.ts` decidía así:
+
+```ts
+const shouldEnqueue = !skip && method !== 'GET';
+```
+
+**Solo encolaba métodos mutadores.** De las dos exportaciones, las dos son
+`GET`, así que **la cola nunca las frenó**; y `GET pdf/:id` lleva además
+`@SkipThrottle()`, con lo que no tenía ni cola ni límite de tasa: era la ruta
+más cara y la menos protegida de la aplicación. Lo único pesado que la cola sí
+acotaba eran las subidas de imágenes, que van por `POST`.
+
+De ahí el orden en que se hizo: **primero el limitador, después el retiro**.
+Quitar la cola antes habría dejado las subidas de imágenes sin tope ninguno
+entre peticiones, aunque fuera por un commit.
+
+Y de ahí también los números elegidos: imágenes a **3**, el mismo
+`maxConcurrency` que tenía el `RequestQueueService`, para no cambiar el
+comportamiento de producción en el mismo paso en que se cambia el mecanismo;
+exportaciones a **2**, que es protección nueva donde no había ninguna.
+
+#### Por qué un limitador propio y no `p-limit`
+
+El `p-limit@7` que esta guía recomendaba es `type: module`, y el proyecto es
+CommonJS: la última versión que se puede `require` es la **3.1.0, de 2020**.
+Entre fijar una dependencia abandonada en un major viejo y escribir ochenta
+líneas que se pueden probar, se tomó lo segundo, que es la alternativa que la
+propia tabla de herramientas ya contemplaba («o semáforo nativo en TS»).
+
+`src/common/concurrency/limitador.ts` limita cuántas tareas corren a la vez y
+pone el resto en cola, en orden de llegada. **No** rechaza por cola llena, a
+diferencia del servicio que sustituye, que devolvía error pasadas 200: acotar la
+*entrada* ya lo hace el `@Throttle` de cada ruta, y limitar dos veces lo mismo
+solo daría dos sitios donde mirar cuando algo se atasque.
+
+#### Lo que se verificó ejecutando, no leyendo
+
+- **El `finally` es lo que impide el bloqueo.** Sustituirlo por tres sentencias
+  seguidas (`const r = await tarea(); liberar(); return r;`) deja dos pruebas
+  colgadas hasta agotar el tiempo: una tarea que falla no devuelve su hueco y el
+  limitador se cierra solo, poco a poco, hasta quedar mudo.
+- **Mi explicación del riesgo de anidar era falsa.** Escribí que una tanda
+  anidada con tope tres se bloquearía esperando un hueco que ella misma retiene,
+  y la prueba lo desmintió: retiene uno, le quedan dos, y sus hijas pasan de una
+  en una. El bloqueo necesita que **todos** los huecos estén en manos de tandas
+  —tres administradores subiendo a la vez con tope tres—, y entonces es
+  permanente. El riesgo es real, pero no por el motivo que yo había dado; las
+  dos mitades están pinchadas en `test/limitador.spec.ts`.
+- **El cableado no lo ve el compilador.** Los limitadores se inyectan con
+  tokens de texto (`@Inject('LIMITADOR_EXPORTACIONES')`), así que una errata
+  pasa el typecheck entero. Comprobado cambiándolo a `'LIMITADOR_EXPORTACIONE'`:
+  `tsc --noEmit` devuelve **0 errores** y `test/concurrency.module.spec.ts`
+  falla **2 pruebas**. Por eso esa suite existe.
+- **La superficie HTTP cambió solo donde debía.** Diff de los decoradores de
+  ruta, `@UseGuards` y `@HttpCode` de todos los controladores, antes y después:
+  desaparecen exactamente las 5 rutas de `admin/queue` y sus 5 `@UseGuards`, y
+  **ninguna línea más** de las 125.
+- **`entities-snake-case.patch` ya no aplica.** Comprobado con
+  `git apply --check`: falla en `src/app.module.ts` y en los tres archivos de la
+  cola que ya no existen. Está anotado en el borrador y en el LEEME de la
+  migración, porque es un paso que la Fase 1 daba por hecho.
+
+#### Lo que el limitador de exportaciones no hace
+
+Conviene no venderlo como lo que no es. Construir un libro de ExcelJS o un PDF
+de pdfkit es trabajo de CPU en el único hilo de Node: dos exportaciones a la vez
+no corren en paralelo, se turnan en los `await`. El tope acota la **memoria**
+—cada exportación mantiene su buffer entero en RAM— y hace que un pico quede en
+cola en vez de amontonar veinte libros a medio construir.
+
+**Que una exportación no bloquee el `login` mientras corre exige un
+`worker_thread`, y eso no se ha hecho.** El criterio de éxito de abajo está
+cumplido a medias y es honesto decirlo: un pico ya no amontona trabajo sin
+límite, pero una sola exportación en curso sigue ocupando el hilo.
 
 **Criterio de éxito:** un pico de exportaciones no bloquea `login` ni las
-consultas de lectura; el cron no se solapa (ya resuelto en la Fase 0 con un
-guard, pendiente `GET_LOCK` si llega a haber más de una instancia).
+consultas de lectura (**parcial**: acotado, no eliminado — ver arriba); el cron
+no se solapa (ya resuelto en la Fase 0 con un guard, pendiente `GET_LOCK` si
+llega a haber más de una instancia).
 
 ---
 
@@ -1228,11 +1309,11 @@ guard, pendiente `GET_LOCK` si llega a haber más de una instancia).
 ```
 Fase 0 ✅
    │
-   ├──► Fase 2 🔄 ──► Fase 3 ──► Fase 4
+   ├──► Fase 2 ✅ ──► Fase 3 ✅ ──► Fase 4 ✅ ──► Fase 5 🔄
    │
-   └──► [retirar QueueInterceptor]  ──►  Fase 1 (BD) ⏸
-            (trozo de la Fase 5)              ▲
-                                              └── necesita: espejo de producción
+   └──► [retirar QueueInterceptor] ✅  ──►  Fase 1 (BD) ⏸
+            (trozo de la Fase 5)                 ▲
+                                                 └── necesita: espejo de producción
 ```
 
 La Fase 2 no depende de la Fase 1, así que avanza mientras aquella está
@@ -1240,9 +1321,12 @@ aplazada. Dos restricciones:
 
 1. **La Fase 2 no toca entidades.** Si lo hiciera, el parche de la Fase 1
    dejaría de aplicar.
-2. **La Fase 1 ya no puede ir antes que el trozo de la Fase 5** que retira el
-   `QueueInterceptor`, porque la migración elimina la tabla que ese interceptor
-   escribe.
+2. ~~**La Fase 1 ya no puede ir antes que el trozo de la Fase 5** que retira el
+   `QueueInterceptor`~~ **Resuelto.** El interceptor ya no existe, así que la
+   única dependencia que iba en sentido contrario al orden de las fases queda
+   cerrada y la Fase 1 solo espera al espejo de producción. Lo que sí dejó
+   pendiente: **`entities-snake-case.patch` hay que regenerarlo**, porque sus
+   hunks tocan archivos de la cola que ya no están.
 
 ---
 
@@ -1252,7 +1336,7 @@ aplazada. Dos restricciones:
 | --- | --- | --- |
 | Validación de configuración | `zod` | **Hecho en la Fase 0:** `ConfigModule.forRoot({ validate })` con fallo rápido que lista todo lo que falta. |
 | Logging estructurado | `nestjs-pino` + `pino-http` | Logs JSON rápidos, bajo overhead en CPU/RAM, `correlationId` y redacción de campos sensibles |
-| Control de concurrencia ligero | `p-limit` *(o semáforo nativo en TS)* | Fase 5. Costo \$0, sin servicios externos; limita tareas pesadas para proteger CPU mínimo. |
+| Control de concurrencia ligero | ~~`p-limit`~~ → **semáforo nativo en TS** | **Hecho en la Fase 5**, con la segunda opción: `p-limit@7` es `type: module` y el proyecto es CommonJS, así que la última versión instalable sería la 3.1.0 (2020). `src/common/concurrency/limitador.ts`, sin dependencias nuevas. |
 | Caché unificada en memoria | `@nestjs/cache-manager` + `cache-manager` | **Hecho en la Fase 0:** una sola instancia global, TTL en milisegundos. Ojo: `max` **no es una opción válida** en `cache-manager` v7 (comprobado en los tipos instalados); acotar el tamaño exige configurar el store Keyv. |
 | Eventos internos | `@nestjs/event-emitter` | Desacopla notificaciones y efectos secundarios entre módulos en el mismo proceso |
 | Health checks | `@nestjs/terminus` | Endpoints `/health/live` y `/health/ready` (MySQL, heap y disco) |
