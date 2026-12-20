@@ -40,6 +40,10 @@ import { AdminGuard } from '../auth/guards/admin.guard';
 import { AuthGuard } from '../auth/guards/auth.guard';
 import { Throttle, SkipThrottle } from '@nestjs/throttler';
 import { CacheInterceptor, CacheKey, CacheTTL } from '@nestjs/cache-manager';
+import {
+  CachePrivada,
+  CachePublica,
+} from '../common/http-cache/politica-cache';
 
 @Controller('paquetes')
 export class PaquetesPublicController {
@@ -48,7 +52,14 @@ export class PaquetesPublicController {
   constructor(private readonly catalogo: PaquetesPublicoService) {}
 
   // Listado público simplificado para tarjetas (sin autenticación)
+  //
+  // La única ruta realmente pública de la aplicación: no mira la identidad de
+  // quien pregunta, así que su respuesta es idéntica para todo el mundo y se
+  // puede cachear en intermediarios. Los 300 s son los mismos 5 min que ya
+  // guarda la caché en memoria, para que las dos capas caduquen a la vez en
+  // lugar de que una sirva lo que la otra ya tiró.
   @Get('/listado')
+  @CachePublica(300)
   @UseInterceptors(CacheInterceptor)
   @CacheKey('paquetes:publico:simple')
   @CacheTTL(5 * 60 * 1000) // 5 minutos (el TTL va en milisegundos)
@@ -80,7 +91,20 @@ export class PaquetesPublicController {
     return this.catalogo.findAllForUser(userId, userRole);
   }
 
+  /**
+   * Cacheable **solo en el navegador de quien pide**, nunca en un intermediario.
+   *
+   * La misma URL devuelve cosas distintas según quién pregunte: para un paquete
+   * privado, un usuario autorizado recibe 200 con el cuerpo y un visitante
+   * anónimo recibe 403. `public` aquí haría que una caché compartida guardara el
+   * 200 de un autorizado y se lo sirviera a cualquiera, que es exactamente la
+   * fuga que `OptionalAuthGuard` hace posible sin querer.
+   *
+   * Un minuto, y no cinco: es lo que tarda en dejar de verse un paquete que
+   * acaba de pasar a privado.
+   */
   @Get(':codigoUrl')
+  @CachePrivada(60)
   @UseGuards(OptionalAuthGuard)
   @Throttle({ default: { limit: 30, ttl: 60_000 } })
   async findOneByCodigoUrl(

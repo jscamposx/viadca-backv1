@@ -71,7 +71,7 @@ lo dicen en su propia lectura.
 | Instancias de `CacheModule.register` | **6** | **1** | Una sola caché global, TTL en milisegundos. |
 | Llamadas a `console.*` en `src/` | **70** | **0** en código de aplicación (20 en scripts de terminal, donde son la interfaz) | Incluía volcados de payload y trazas de autorización con `userId`. |
 | Accesos a `process.env` | **8** archivos | **1** (`app.module.ts`, para `envFilePath`: se necesita antes de que exista la config) | Centralizado y validado con zod. |
-| Archivos de test | 2 en `test/`, 0 en `src/`; jest no descubría ninguno | **19 suites, 332 pruebas** (5 snapshots) | Las de caracterización son las que han encontrado fallos reales: el arnés del Excel destapó, en su primera ejecución, que un refactor mío había roto toda la exportación. |
+| Archivos de test | 2 en `test/`, 0 en `src/`; jest no descubría ninguno | **21 suites, 363 pruebas** (5 snapshots) | Las de caracterización son las que han encontrado fallos reales: el arnés del Excel destapó, en su primera ejecución, que un refactor mío había roto toda la exportación. |
 | Migraciones de base de datos | 0; `data-source.ts` inexistente | DataSource, scripts y sondeos listos; **0 migraciones escritas** | La reestructuración es la Fase 1. |
 
 ---
@@ -1210,13 +1210,13 @@ leerlo.
 
 ---
 
-### Fase 5 — Concurrencia y recursos 🔄
+### Fase 5 — Concurrencia y recursos ✅
 
 | Acción | Estado |
 | --- | --- |
 | Acotar listados grandes | ✅ `limit` tope 100, `noPagination` tope 1000. Se comprueba entre contar y traer: el conteo ya está hecho, así que no cuesta una consulta extra, y corta antes de cargar las filas en memoria, que es justo lo que se quería impedir. |
 | Retirar el `QueueInterceptor` global | ✅ Retirado entero, con su servicio, su módulo, su entidad y los cinco endpoints de `/admin/queue`. Sustituido por un limitador propio en las tareas pesadas. |
-| `Cache-Control` | ⏳ La caché en memoria ya está unificada; falta la capa HTTP. |
+| `Cache-Control` | ✅ Interceptor global con el defecto en `no-store` y tres rutas que optan por cachear. |
 
 #### Lo que la cola hacía de verdad, que no era lo que esta tabla decía
 
@@ -1296,6 +1296,80 @@ cola en vez de amontonar veinte libros a medio construir.
 `worker_thread`, y eso no se ha hecho.** El criterio de éxito de abajo está
 cumplido a medias y es honesto decirlo: un pico ya no amontona trabajo sin
 límite, pero una sola exportación en curso sigue ocupando el hilo.
+
+#### `Cache-Control`: el defecto es no almacenar
+
+Hasta ahora la aplicación **no enviaba ninguna cabecera de caché**, y eso no
+significa «no cachear». Ante una respuesta a un `GET` sin `Cache-Control` ni
+`Expires`, un intermediario puede aplicar su propia heurística y guardarla
+igualmente. Entre las rutas sin cabecera había listados de administración y
+documentos con precios.
+
+Así que el interceptor global escribe `no-store` y cachear **se pide ruta a
+ruta**. El sentido contrario —cachear por defecto y excluir a mano— pone el
+fallo del lado caro: olvidar una exclusión expone datos, olvidar una inclusión
+solo deja de ahorrar trabajo.
+
+| Ruta | Política | Por qué |
+| --- | --- | --- |
+| `GET /paquetes/listado` | `public, max-age=300` | No mira la identidad: su respuesta es idéntica para todo el mundo. Los 300 s son los mismos 5 min de su caché en memoria, para que las dos capas caduquen a la vez. |
+| `GET /contacto` | `public, max-age=300` | Configuración del sitio, igual para cualquiera. Mismo TTL que el servicio. |
+| `GET /paquetes/:codigoUrl` | `private, max-age=60, must-revalidate` + `Vary` | **Su cuerpo depende de quién pregunta.** |
+| Todo lo demás | `no-store` | Incluidas las exportaciones y las rutas de administración. |
+
+**Por qué `:codigoUrl` es privada y no pública.** Lleva `OptionalAuthGuard`, así
+que la misma URL devuelve cosas distintas: para un paquete privado, un usuario
+autorizado recibe 200 con el cuerpo y un visitante anónimo recibe 403. Con
+`public`, una caché compartida habría guardado el 200 del autorizado y se lo
+habría servido a cualquiera. El `Vary` nombra `Authorization` **y** `Cookie`
+porque `extraerToken` lee la cabecera y, si no la hay, la cookie `access_token`:
+con una sola de las dos, la otra vía quedaría sin distinguir.
+
+**Cómo el interceptor se equivoca siempre del lado seguro.** Escribe `no-store`
+*antes* de ejecutar el handler y solo lo sustituye por la política declarada si
+el handler **termina bien**. De ahí salen solos tres casos fáciles de pasar por
+alto: un 500 en una ruta cacheable no se queda cacheado cinco minutos; las
+exportaciones, que escriben en `@Res()` y ya han mandado las cabeceras cuando el
+interceptor vuelve a mirar, salen con `no-store`; y una ruta nueva que no declare
+nada tampoco se cachea por descuido. Los métodos mutadores no admiten política
+aunque alguien decore el controlador entero.
+
+Verificado **por mutación**, con 31 pruebas (16 unitarias y 15 que levantan un
+Nest de verdad y leen las cabeceras por HTTP con supertest):
+
+| Mutación | Pruebas que fallan |
+| --- | --- |
+| Quitar la guarda de `headersSent` | 1 |
+| Poner la cabecera conservadora *después* del handler | 10 |
+| Dejar pasar los métodos mutadores | 5 |
+
+#### Un agujero de autorización que esto destapó, y que **no** arreglé
+
+Al clasificar las rutas para decidir la política salió esto: **ocho rutas `GET`
+de administración no llevan ningún guard**.
+
+```
+GET /admin/paquetes              GET /admin/mayoristas
+GET /admin/paquetes/:id          GET /admin/mayoristas/:id
+GET /admin/paquetes/deleted/list GET /admin/mayoristas/deleted/list
+GET /admin/paquetes/stats/overview GET /admin/mayoristas/stats/overview
+```
+
+No hay `@UseGuards` en el método, **ni en la clase**, y el único guard global es
+`ThrottlerGuard`. `findAll` devuelve el listado completo —privados incluidos— y
+`findOne` devuelve además `usuariosAutorizadosIds`. Las exportaciones
+`GET excel/:id` y `GET pdf/:id` están igual.
+
+**No lo introdujo este refactor:** comprobado contra `git archive main`, en
+`main` están exactamente igual de abiertas. Y no lo arreglo aquí porque añadir
+`AdminGuard` cambia el contrato HTTP de ocho rutas y puede romper al frontend de
+administración si hoy se apoya en que están abiertas: es una decisión que no me
+corresponde tomar de paso, en un commit sobre cabeceras de caché.
+
+Lo que sí hice es **que la capa de caché no lo empeore**: esas rutas se quedan en
+`no-store`, porque cachearlas convertiría una fuga en una fuga servida por
+terceros. Y hay una prueba —`admin/paquetes … NO declara política`— puesta ahí
+para que nadie les ponga una política «de paso» mientras el agujero siga abierto.
 
 **Criterio de éxito:** un pico de exportaciones no bloquea `login` ni las
 consultas de lectura (**parcial**: acotado, no eliminado — ver arriba); el cron
