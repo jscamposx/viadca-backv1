@@ -77,6 +77,7 @@ export const authConfig = registerAs('auth', () => {
 
   return {
     jwtSecret: env.JWT_SECRET,
+    jwtExpiresIn: env.JWT_EXPIRES_IN,
     saltRounds: 12,
   };
 });

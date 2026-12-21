@@ -1,4 +1,11 @@
-import { IsEmail, IsOptional, IsString, MaxLength, Matches, IsUrl } from 'class-validator';
+import {
+  IsEmail,
+  IsOptional,
+  IsString,
+  MaxLength,
+  Matches,
+  IsUrl,
+} from 'class-validator';
 
 export class ContactoDto {
   @IsOptional()

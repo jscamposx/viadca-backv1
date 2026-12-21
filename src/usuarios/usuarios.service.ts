@@ -10,11 +10,10 @@ import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, Not, IsNull } from 'typeorm';
 import * as bcrypt from 'bcrypt';
-import * as jwt from 'jsonwebtoken';
 import * as crypto from 'node:crypto';
 import { Usuario, UsuarioRol } from '../entities/usuario.entity';
 import { SoftDeleteService } from '../common/services/soft-delete.service';
-import { EmailService } from './services/email.service';
+import { EmailService } from '../notificaciones/email.service';
 import { CreateUsuarioDto } from './dto/create-usuario.dto';
 import { UpdateUsuarioRolDto } from './dto/update-usuario-rol.dto';
 import { UpdatePerfilDto } from './dto/update-perfil.dto';
@@ -24,21 +23,17 @@ import {
   ResetPasswordDto,
   VerifyEmailDto,
 } from './dto/auth.dto';
+import { TokenService } from '../auth/token.service';
+import { JwtPayload } from '../auth/jwt-payload';
 import { PaginationDto, PaginatedResponse } from '../paquetes/dto/pagination.dto';
-import { AuthConfig } from '../core/config';
 
-export interface JwtPayload {
-  sub: string;
-  usuario: string;
-  correo: string;
-  rol: UsuarioRol;
-  email_verificado: boolean;
-}
+// `JwtPayload` se mudó a `auth/`, donde vive lo que sabe de tokens. Se
+// reexporta para no romper a quien ya importaba de aquí.
+export { JwtPayload } from '../auth/jwt-payload';
 
 @Injectable()
 export class UsuariosService extends SoftDeleteService<Usuario> {
   private readonly logger = new Logger(UsuariosService.name);
-  private readonly JWT_SECRET: string;
   private readonly SALT_ROUNDS = 12;
 
   constructor(
@@ -46,14 +41,11 @@ export class UsuariosService extends SoftDeleteService<Usuario> {
     protected repository: Repository<Usuario>,
     private emailService: EmailService,
     private readonly configService: ConfigService,
+    // Este servicio firma tokens al iniciar sesión, pero ya no los verifica
+    // para nadie: los guards hablan con `TokenService` directamente.
+    private readonly tokenService: TokenService,
   ) {
     super(repository);
-
-    // El secreto llega ya validado desde `core/config` (obligatorio siempre, y
-    // de 32 caracteres como mínimo en producción). Antes había un fallback con
-    // una clave pública conocida, lo que permitía firmar tokens válidos a
-    // cualquiera que leyera el repositorio.
-    this.JWT_SECRET = this.configService.get<AuthConfig>('auth')!.jwtSecret;
   }
 
   async register(
@@ -175,9 +167,7 @@ export class UsuariosService extends SoftDeleteService<Usuario> {
       email_verificado: usuario.email_verificado,
     };
 
-    const access_token = jwt.sign(payload, this.JWT_SECRET, {
-      expiresIn: '24h',
-    });
+    const access_token = this.tokenService.firmar(payload);
 
     return {
       access_token,
@@ -355,12 +345,13 @@ export class UsuariosService extends SoftDeleteService<Usuario> {
     return this.repository.save(usuario);
   }
 
+  /**
+   * Se conserva por compatibilidad con quien ya lo llamaba. La verificación
+   * vive en `TokenService`: los guards la usan directamente y ya no necesitan
+   * este servicio.
+   */
   verifyToken(token: string): JwtPayload {
-    try {
-      return jwt.verify(token, this.JWT_SECRET) as JwtPayload;
-    } catch (error) {
-      throw new UnauthorizedException('Token inválido');
-    }
+    return this.tokenService.verificar(token);
   }
 
   async findUserById(id: string): Promise<Usuario | null> {

@@ -2,7 +2,7 @@ import { IsString, IsOptional, MaxLength } from 'class-validator';
 import {
   IsNoSQLInjection,
   IsCleanText,
-} from '../../common/validators/security.validator';
+} from '../../../common/validators/security.validator';
 
 export class UpdateMayoristaDto {
   @IsOptional()

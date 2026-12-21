@@ -4,8 +4,8 @@ import * as fs from 'fs';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { Contacto } from '../../entities/contacto.entity';
-import { AppConfig } from '../../core/config';
+import { Contacto } from '../entities/contacto.entity';
+import { AppConfig } from '../core/config';
 import {
   AdjuntoCorreo,
   CorreoSaliente,
@@ -36,7 +36,8 @@ export class EmailService {
 
   constructor(
     private readonly configService: ConfigService,
-    @InjectRepository(Contacto) private readonly contactoRepo: Repository<Contacto>,
+    @InjectRepository(Contacto)
+    private readonly contactoRepo: Repository<Contacto>,
     // El transporte lo aporta el adaptador. Este servicio se queda con lo que
     // de verdad le toca: qué correo se envía, a quién y con qué plantilla.
     private readonly mailer: MailerPort,
@@ -76,10 +77,22 @@ export class EmailService {
   private buildSocialLinks(contacto?: Contacto | null): string {
     if (!contacto) return '';
     const links: string[] = [];
-    if (contacto.facebook) links.push(`<a href="${contacto.facebook}" style="color:#3498DB;text-decoration:none;" target="_blank" rel="noopener">Facebook</a>`);
-    if (contacto.instagram) links.push(`<a href="${contacto.instagram}" style="color:#3498DB;text-decoration:none;" target="_blank" rel="noopener">Instagram</a>`);
-    if (contacto.tiktok) links.push(`<a href="${contacto.tiktok}" style="color:#3498DB;text-decoration:none;" target="_blank" rel="noopener">TikTok</a>`);
-    if (contacto.youtube) links.push(`<a href="${contacto.youtube}" style="color:#3498DB;text-decoration:none;" target="_blank" rel="noopener">YouTube</a>`);
+    if (contacto.facebook)
+      links.push(
+        `<a href="${contacto.facebook}" style="color:#3498DB;text-decoration:none;" target="_blank" rel="noopener">Facebook</a>`,
+      );
+    if (contacto.instagram)
+      links.push(
+        `<a href="${contacto.instagram}" style="color:#3498DB;text-decoration:none;" target="_blank" rel="noopener">Instagram</a>`,
+      );
+    if (contacto.tiktok)
+      links.push(
+        `<a href="${contacto.tiktok}" style="color:#3498DB;text-decoration:none;" target="_blank" rel="noopener">TikTok</a>`,
+      );
+    if (contacto.youtube)
+      links.push(
+        `<a href="${contacto.youtube}" style="color:#3498DB;text-decoration:none;" target="_blank" rel="noopener">YouTube</a>`,
+      );
     if (!links.length) return '';
     return `<p style="color:#6c757d;font-size:12px;margin:8px 0 0;">Síguenos: ${links.join(' · ')}</p>`;
   }
@@ -89,7 +102,9 @@ export class EmailService {
     const address = this.configService.get<string>('SMTP_FROM_EMAIL');
 
     if (!name || !address) {
-      throw new Error('❌ Variables de entorno SMTP_FROM_NAME y SMTP_FROM_EMAIL son requeridas');
+      throw new Error(
+        '❌ Variables de entorno SMTP_FROM_NAME y SMTP_FROM_EMAIL son requeridas',
+      );
     }
 
     return { name, address };
@@ -129,7 +144,8 @@ export class EmailService {
       contacto = await this.contactoRepo.findOne({ where: {} });
     } catch {}
 
-    const soporte = contacto?.correo_electronico ?? (await this.getSoporteEmail());
+    const soporte =
+      contacto?.correo_electronico ?? (await this.getSoporteEmail());
     const noReply = `<p style="color:#6c757d;font-size:12px;margin:0;">Este es un correo automático del sistema. Por favor, no respondas a este mensaje.</p>`;
     const soporteBlock = soporte
       ? `<p style="color:#6c757d;font-size:12px;margin:4px 0 0;">Si tienes dudas o necesitas asistencia, contáctanos a <a href="mailto:${soporte}" style="color:#3498DB;text-decoration:none;">${soporte}</a>.</p>`
@@ -241,7 +257,8 @@ export class EmailService {
       </p>
     `;
 
-    const text = `Hola${nombre ? ` ${nombre}` : ''},\n\n` +
+    const text =
+      `Hola${nombre ? ` ${nombre}` : ''},\n\n` +
       'Gracias por registrarte en nuestra plataforma. Para completar tu registro, verifica tu correo electrónico.\n\n' +
       `Verificar correo: ${verificationUrl}\n\n` +
       'Si no te registraste en Viadca, puedes ignorar este correo.';
@@ -252,7 +269,11 @@ export class EmailService {
       remitenteNombre: this.getFrom().name,
       para: email,
       asunto: 'Verifica tu cuenta - Viadca',
-      html: await this.getEmailTemplate(content, '¡Bienvenido a Viadca!', '#3498DB'),
+      html: await this.getEmailTemplate(
+        content,
+        '¡Bienvenido a Viadca!',
+        '#3498DB',
+      ),
       texto: text,
       adjuntos: attachments,
     };
@@ -303,7 +324,8 @@ export class EmailService {
       </p>
     `;
 
-    const text = `Hola${nombre ? ` ${nombre}` : ''},\n\n` +
+    const text =
+      `Hola${nombre ? ` ${nombre}` : ''},\n\n` +
       'Recibimos una solicitud para restablecer tu contraseña.\n' +
       'Este enlace expirará en 1 hora.\n\n' +
       `Restablecer contraseña: ${resetUrl}\n\n` +
@@ -366,7 +388,8 @@ export class EmailService {
       </p>
     `;
 
-    const text = `Hola${nombre ? ` ${nombre}` : ''},\n\n` +
+    const text =
+      `Hola${nombre ? ` ${nombre}` : ''},\n\n` +
       '¡Tu correo electrónico ha sido verificado exitosamente!\n' +
       'Ya puedes iniciar sesión en Viadca.\n\n' +
       `Iniciar sesión: ${loginUrl}`;
@@ -377,7 +400,11 @@ export class EmailService {
       remitenteNombre: this.getFrom().name,
       para: email,
       asunto: '¡Cuenta verificada exitosamente! - Viadca',
-      html: await this.getEmailTemplate(content, '¡Cuenta verificada!', '#27AE60'),
+      html: await this.getEmailTemplate(
+        content,
+        '¡Cuenta verificada!',
+        '#27AE60',
+      ),
       texto: text,
       adjuntos: attachments,
     };
@@ -418,9 +445,14 @@ export class EmailService {
 
     try {
       await this.mailer.enviar(mailOptions);
-      this.logger.log(`✅ Email personalizado enviado a: ${to} - Asunto: "${subject}"`);
+      this.logger.log(
+        `✅ Email personalizado enviado a: ${to} - Asunto: "${subject}"`,
+      );
     } catch (error) {
-      this.logger.error(`❌ Error enviando email personalizado a ${to}:`, error);
+      this.logger.error(
+        `❌ Error enviando email personalizado a ${to}:`,
+        error,
+      );
       throw error;
     }
   }
