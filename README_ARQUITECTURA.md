@@ -361,15 +361,15 @@ scripts para sembrar y medir están descritos aquí y se rehacen en una tarde.
 | --- | --- | --- | --- |
 | `getPaquetesStats` | 3 consultas encadenadas | **16 ms**, 2 en paralelo | `inactivos` es `total − activos` por definición: su consulta no aportaba ningún dato. Las dos que quedan no dependen una de otra, así que van con `Promise.all`. |
 | `findAllCustomHotelsFull` | catálogo entero, filtrado en JavaScript | **159 ms**, 500 filas | El `isCustom` se comprobaba después, en un bucle, así que MySQL mandaba todos los paquetes para tirar casi todos. Ahora el filtro va en el `WHERE`, por ruta de propiedad (`hotel: { isCustom: true }`) y no por nombre de columna, para que sobreviva al renombrado de la Fase 1. |
-| `findAllPublicSimple` | 2.927 ms | **2.771 ms** | Sin arreglar. Ver abajo. |
+| `findAllPublicSimple` | 2.771 ms, el catálogo entero | **29–50 ms**, una página | Paginado. Es el único cambio que rompe el contrato de la API, y el único que de verdad lo arregla: ver abajo. |
 
-#### `findAllPublicSimple`: el que queda, y por qué no se tocó
+#### `findAllPublicSimple`: por qué hubo que cambiar el contrato
 
-Es el endpoint público más transitado y el único que sigue caro. Une `imagenes` y
-`destinos` a la vez, y unir **dos** colecciones multiplica: 7.791 paquetes × 8
+Era el endpoint público más transitado y el único que seguía caro. Une `imagenes`
+y `destinos` a la vez, y unir **dos** colecciones multiplica: 7.791 paquetes × 8
 imágenes × 3 destinos = **186.984 filas** para devolver 7.791 registros.
 
-Se probaron las tres salidas que la lectura del código sugería. **Las tres
+Se probaron antes las tres salidas que **no** tocan el contrato. **Las tres
 fallaron**, y esto es lo que justifica haber montado la base de datos:
 
 | Intento | Resultado |
@@ -378,17 +378,64 @@ fallaron**, y esto es lo que justifica haber montado la base de datos:
 | Traer solo la primera imagen con `ROW_NUMBER() OVER (PARTITION BY …)` | 1.357 ms, **igual de lento** pese a devolver 24 veces menos filas. |
 | `relationLoadStrategy: 'query'` de TypeORM, una consulta por relación | **Más de 300 segundos.** Abortado por tiempo de espera. |
 
-La consulta base, en cambio, tarda 29 ms: traer los ids que cumplen el filtro es
-barato. Todo el coste está en el transporte de las colecciones.
+La consulta base, en cambio, tarda 29 ms: encontrar los ids que cumplen el filtro
+es barato. Todo el coste estaba en el transporte.
 
-Lo que de verdad lo arregla no es SQL: **este endpoint no pagina**. No acepta
-parámetros y devuelve el catálogo activo completo, 7.791 registros, a cualquiera
-sin autenticar. Eso es un cambio de contrato de la API —rompe al frontend— y no
-cabe en un commit de optimización de consultas. Queda propuesto, con estas cifras
-detrás, no decidido.
+Agotado eso, lo que quedaba era lo único que de verdad lo arregla: **el endpoint
+no paginaba**. No aceptaba parámetros y devolvía el catálogo activo completo a
+cualquiera sin autenticar.
 
-> La caché HTTP de la Fase 5 (`@CachePublica(300)`) tapa el caso medio, pero no
-> este: la primera petición después de cada expiración sigue pagando los 2,7 s.
+##### El cambio
+
+`GET /paquetes/listado` acepta `page` y `limit`, y devuelve la misma envoltura
+`{ data, pagination }` que el resto de listados.
+
+| | antes | después |
+| --- | --- | --- |
+| Respuesta | array de 7.791 objetos | `{ data: [...12], pagination: {...} }` |
+| Tiempo | **2.771 ms** | **29–50 ms** |
+| Consultas | 1 | 3 (2 en la página vacía) |
+
+**Esto rompe al frontend**, que hoy consume el array directamente. Es el motivo de
+que vaya en su propia rama y no mezclado con las fases 4 y 5: puede esperar a que
+el consumidor se adapte.
+
+Decisiones que no son obvias:
+
+- **El DTO no extiende `PaginationDto`.** Aquel declara también `noPagination`,
+  que devuelve el listado entero; heredarlo aquí desharía el arreglo, y en una
+  ruta sin autenticación sería una forma de pedir 2,7 s de trabajo por petición.
+  También se deja fuera `search`, que implicaría un `LIKE` sobre la tabla sin
+  autenticar y que nadie ha pedido. Hay una prueba de cada cosa.
+- **El `limit` por defecto es 12, no 6** como en el panel. Es el único número
+  elegido por cómo se ve —la cuadrícula de tarjetas— y no por coste: 6 y 12
+  cuestan lo mismo ahora que la consulta no arrastra el catálogo.
+- **Se piden los ids antes que los datos**, igual que en el listado de
+  administración y por el mismo motivo. Aquí pesaría más, porque son dos
+  colecciones en lugar de una.
+- **El desempate por `id` no es cosmético.** `creado_en` tiene precisión de
+  segundo, así que dos paquetes de la misma importación empatan; sin desempate, el
+  reparto entre páginas cambia entre peticiones y una fila sale dos veces o
+  ninguna. Comprobado recorriendo 40 páginas seguidas: **480 códigos distintos, 0
+  repetidos**.
+
+##### Un fallo que este cambio estuvo a punto de introducir
+
+La ruta llevaba `@CacheKey('paquetes:publico:simple')`, una clave **constante**.
+Era correcta mientras la respuesta fuese siempre la misma; al aceptar `page` deja
+de serlo, y la primera página que se pidiera habría quedado guardada y servida
+para todas las demás durante cinco minutos.
+
+El arreglo es quitar el `@CacheKey`: sin él, `CacheInterceptor` usa como clave
+`httpAdapter.getRequestUrl(request)`, la URL completa con su query. Como eso es un
+detalle del paquete y no de este código, no basta con leerlo —hay un e2e que
+levanta un Nest de verdad y comprueba que dos páginas no comparten entrada, que
+repetir una sí la sirve de caché, y que la ruta real no ha recuperado una clave
+fija. Verificado por mutación: reponer el `@CacheKey` pone las cuatro en rojo.
+
+> La caché HTTP (`@CachePublica(300)`) sigue tapando el caso medio, pero ya no
+> tiene que tapar nada caro: la primera petición tras cada expiración pasó de
+> 2,7 s a unos 40 ms.
 
 ---
 

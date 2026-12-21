@@ -1,9 +1,11 @@
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { FindOptionsWhere, In, IsNull, Repository } from 'typeorm';
 import { Paquete } from '../entidades/paquete.entity';
 import { Imagen } from '../../entities/imagen.entity';
 import { PaquetePublicListDto } from '../dto/paquete-public-list.dto';
+import { PaquetesPublicoQueryDto } from '../dto/paquetes-publico-query.dto';
+import { PaginatedResponse } from '../dto/pagination.dto';
 import { puedeAcceder } from '../domain/acceso-paquete';
 import { normalizarTipoAcceso } from '../domain/tipo-acceso';
 
@@ -140,24 +142,86 @@ export class PaquetesPublicoService {
   }
 
   /**
-   * Obtiene SOLO paquetes públicos (sin autenticación)
-   * Los paquetes privados requieren login
+   * Catálogo público, paginado (sin autenticación).
+   *
+   * **Antes devolvía el catálogo entero.** No aceptaba parámetros, así que una
+   * petición sin autenticar traía todos los paquetes activos y públicos con sus
+   * tres colecciones. Medido con 20.000 paquetes sembrados: **2.771 ms y 7.791
+   * registros** por petición.
+   *
+   * El coste no era encontrar las filas —la consulta base tarda 29 ms— sino
+   * traerlas: unir `imagenes` y `destinos` a la vez multiplica, porque son dos
+   * colecciones. 7.791 × 8 imágenes × 3 destinos = **186.984 filas** para
+   * devolver 7.791 registros.
+   *
+   * Antes de llegar aquí se probaron las tres salidas que no cambian el
+   * contrato, y **las tres fallaron**: seleccionar solo las columnas del DTO
+   * bajó un 23% (el coste son las filas, no las columnas); traer solo la primera
+   * imagen con `ROW_NUMBER() OVER (PARTITION BY …)` tardó lo mismo pese a
+   * devolver 24 veces menos filas; y `relationLoadStrategy: 'query'` de TypeORM
+   * pasó de 300 segundos. Por eso el arreglo es paginar, que **sí** cambia el
+   * contrato: ninguna reescritura de la consulta lo arregla.
+   *
+   * La paginación va en dos consultas, igual que el listado de administración y
+   * por el mismo motivo: con `skip`/`take` sobre un `leftJoin` de colecciones,
+   * TypeORM materializa la unión entera para quedarse con unos pocos ids. Aquí
+   * pesaría aún más, porque son dos colecciones en lugar de una.
    */
-  async findAllPublicSimple(): Promise<PaquetePublicListDto[]> {
+  async findAllPublicSimple(
+    query: PaquetesPublicoQueryDto = {},
+  ): Promise<PaginatedResponse<PaquetePublicListDto>> {
+    const page = query.page ?? 1;
+    const limit = query.limit ?? 12;
+    const skip = (page - 1) * limit;
+
+    const filtro: FindOptionsWhere<Paquete> = {
+      eliminadoEn: IsNull(),
+      activo: true,
+      esPublico: true, // Solo paquetes públicos
+      tipoAcceso: 'publico', // Solo de tipo público (excluye link-privado)
+    };
+
+    // Los ids de la página, sin unir ninguna colección.
+    //
+    // El desempate por `id` no es cosmético: sin él, dos paquetes creados en el
+    // mismo instante —una importación, una migración— pueden repartirse distinto
+    // entre páginas en cada petición, y entonces uno sale dos veces y otro no
+    // sale. `creadoEn` tiene precisión de segundo, así que el empate no es
+    // hipotético.
+    const [idsDePagina, total] = await Promise.all([
+      this.paqueteRepository.find({
+        select: { id: true },
+        where: filtro,
+        order: { creadoEn: 'DESC', id: 'ASC' },
+        skip,
+        take: limit,
+      }),
+      this.paqueteRepository.count({ where: filtro }),
+    ]);
+
+    const totalPages = Math.ceil(total / limit) || 1;
+    const paginacion = {
+      currentPage: page,
+      totalPages,
+      totalItems: total,
+      itemsPerPage: limit,
+      hasNextPage: page < totalPages,
+      hasPreviousPage: page > 1,
+    };
+
+    if (idsDePagina.length === 0) {
+      return { data: [], pagination: paginacion };
+    }
+
     const paquetes = await this.paqueteRepository.find({
       relations: ['imagenes', 'destinos', 'mayoristas'],
-      where: {
-        eliminadoEn: null,
-        activo: true,
-        esPublico: true, // Solo paquetes públicos
-        tipoAcceso: 'publico', // Solo paquetes de tipo público (excluye link-privado)
-      } as any,
-      order: {
-        creadoEn: 'DESC',
-      },
+      where: { id: In(idsDePagina.map((p) => p.id)) },
+      // `IN` no conserva ningún orden, así que se repite el de arriba. Sin esto
+      // la página saldría barajada aunque sus filas fueran las correctas.
+      order: { creadoEn: 'DESC', id: 'ASC' },
     });
 
-    return paquetes.map((paquete) => {
+    const data = paquetes.map((paquete) => {
       const imagenesOrdenadas = [...(paquete.imagenes || [])].sort(
         (a, b) => a.orden - b.orden,
       );
@@ -194,6 +258,8 @@ export class PaquetesPublicoService {
         tipoAcceso: normalizarTipoAcceso(paquete.tipoAcceso),
       } as PaquetePublicListDto;
     });
+
+    return { data, pagination: paginacion };
   }
 
   /**

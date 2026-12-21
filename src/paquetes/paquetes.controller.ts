@@ -32,6 +32,7 @@ import { CreatePaqueteDto } from './dto/create-paquete.dto';
 import { UpdatePaqueteDto } from './dto/update-paquete.dto';
 import { CreateImagenDto } from './dto/create-imagen.dto';
 import { PaquetesQueryDto } from './dto/paquetes-query.dto';
+import { PaquetesPublicoQueryDto } from './dto/paquetes-publico-query.dto';
 import { LargePayloadInterceptor } from '../utils/large-payload.interceptor';
 import { ExcelService } from '../excel/excel.service';
 import { PdfService } from '../pdf/pdf.service';
@@ -39,7 +40,7 @@ import { OptionalAuthGuard } from '../auth/guards/optional-auth.guard';
 import { AdminGuard } from '../auth/guards/admin.guard';
 import { AuthGuard } from '../auth/guards/auth.guard';
 import { Throttle, SkipThrottle } from '@nestjs/throttler';
-import { CacheInterceptor, CacheKey, CacheTTL } from '@nestjs/cache-manager';
+import { CacheInterceptor, CacheTTL } from '@nestjs/cache-manager';
 import {
   CachePrivada,
   CachePublica,
@@ -58,14 +59,20 @@ export class PaquetesPublicController {
   // puede cachear en intermediarios. Los 300 s son los mismos 5 min que ya
   // guarda la caché en memoria, para que las dos capas caduquen a la vez en
   // lugar de que una sirva lo que la otra ya tiró.
+  // El `@CacheKey` fijo que había aquí **ya no sirve** desde que la ruta acepta
+  // `page` y `limit`: una clave constante guardaría una página y la serviría
+  // para todas las demás. Quitarlo es el arreglo, no un descuido — sin él,
+  // `CacheInterceptor` usa como clave la URL completa de la petición, query
+  // incluida, que es justo lo que hace falta. Comprobado en
+  // `cache.interceptor.js`: `trackBy` solo mira `CACHE_KEY_METADATA` si está
+  // puesto, y si no devuelve `httpAdapter.getRequestUrl(request)`.
   @Get('/listado')
   @CachePublica(300)
   @UseInterceptors(CacheInterceptor)
-  @CacheKey('paquetes:publico:simple')
   @CacheTTL(5 * 60 * 1000) // 5 minutos (el TTL va en milisegundos)
   @Throttle({ default: { limit: 100, ttl: 60_000 } })
-  findAllPublicSimple() {
-    return this.catalogo.findAllPublicSimple();
+  findAllPublicSimple(@Query() query: PaquetesPublicoQueryDto) {
+    return this.catalogo.findAllPublicSimple(query);
   }
 
   /**

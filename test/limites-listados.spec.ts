@@ -1,4 +1,9 @@
 import 'reflect-metadata';
+import {
+  ArgumentMetadata,
+  BadRequestException,
+  ValidationPipe,
+} from '@nestjs/common';
 import { validate } from 'class-validator';
 import { plainToInstance } from 'class-transformer';
 import {
@@ -7,6 +12,7 @@ import {
   PaginationDto,
 } from '../src/paquetes/dto/pagination.dto';
 import { ListadoPaquetesService } from '../src/paquetes/application/listado-paquetes.service';
+import { PaquetesPublicoQueryDto } from '../src/paquetes/dto/paquetes-publico-query.dto';
 
 /**
  * Topes de los listados grandes (Fase 5).
@@ -66,7 +72,7 @@ describe('Topes de los listados', () => {
       const qb = {
         clone: () => qb,
         distinct: () => qb,
-        getCount: async () => total,
+        getCount: () => Promise.resolve(total),
         leftJoinAndSelect: () => qb,
         leftJoin: () => qb,
         where: () => qb,
@@ -80,12 +86,12 @@ describe('Topes de los listados', () => {
         select: () => qb,
         addSelect: () => qb,
         groupBy: () => qb,
-        getMany: async () => [],
+        getMany: () => Promise.resolve([]),
         // El listado pide primero los ids de la página y solo después sus
         // datos. Aquí se devuelve uno para que la segunda consulta llegue a
         // lanzarse: con la lista vacía el servicio corta antes y estas pruebas
         // dejarían de cubrir el camino que les importa, el del tope.
-        getRawMany: async () => [{ id: 'id-de-prueba' }],
+        getRawMany: () => Promise.resolve([{ id: 'id-de-prueba' }]),
       };
       const repo = { createQueryBuilder: () => qb };
       return new ListadoPaquetesService(repo as never);
@@ -95,7 +101,7 @@ describe('Topes de los listados', () => {
       const servicio = servicioCon(MAXIMO_SIN_PAGINAR + 1);
 
       await expect(
-        servicio.findAllPaginated({ noPagination: true } as never),
+        servicio.findAllPaginated({ noPagination: true }),
       ).rejects.toThrow(/noPagination/);
     });
 
@@ -103,7 +109,7 @@ describe('Topes de los listados', () => {
       const servicio = servicioCon(4321);
 
       await expect(
-        servicio.findAllPaginated({ noPagination: true } as never),
+        servicio.findAllPaginated({ noPagination: true }),
       ).rejects.toThrow(/4321[\s\S]*page.*limit|limit[\s\S]*4321/);
     });
 
@@ -111,7 +117,7 @@ describe('Topes de los listados', () => {
       const servicio = servicioCon(MAXIMO_SIN_PAGINAR);
 
       await expect(
-        servicio.findAllPaginated({ noPagination: true } as never),
+        servicio.findAllPaginated({ noPagination: true }),
       ).resolves.toBeDefined();
     });
 
@@ -119,7 +125,7 @@ describe('Topes de los listados', () => {
       const servicio = servicioCon(MAXIMO_SIN_PAGINAR * 10);
 
       await expect(
-        servicio.findAllPaginated({ page: 1, limit: 6 } as never),
+        servicio.findAllPaginated({ page: 1, limit: 6 }),
       ).resolves.toBeDefined();
     });
   });
@@ -128,5 +134,80 @@ describe('Topes de los listados', () => {
     it('noPagination admite más que una página, que es el sentido de tenerlo', () => {
       expect(MAXIMO_SIN_PAGINAR).toBeGreaterThan(LIMITE_MAXIMO_POR_PAGINA);
     });
+  });
+});
+
+/**
+ * Tope del listado público (`GET /paquetes/listado`).
+ *
+ * Se prueba con el `ValidationPipe` de verdad, con las mismas opciones que
+ * `main.ts`, porque lo que aquí importa —que `noPagination` no llegue— depende
+ * de `whitelist: true`, y eso lo hace el pipe, no el DTO.
+ */
+describe('Tope del listado público', () => {
+  const pipe = new ValidationPipe({
+    whitelist: true,
+    forbidNonWhitelisted: false,
+    transform: true,
+    transformOptions: { enableImplicitConversion: true },
+    // El `exceptionFactory` de `main.ts` arma la forma de respuesta que consume
+    // el frontend; aquí solo interesa poder leer qué restricción falló, así que
+    // se juntan en el mensaje. Lo que se prueba es que el pipe **rechaza**, no
+    // cómo se serializa el error.
+    exceptionFactory: (errores) =>
+      new BadRequestException(
+        errores.flatMap((e) => Object.values(e.constraints ?? {})).join('; '),
+      ),
+  });
+
+  const metadatos: ArgumentMetadata = {
+    type: 'query',
+    metatype: PaquetesPublicoQueryDto,
+  };
+
+  async function validar(query: Record<string, unknown>) {
+    return pipe.transform(query, metadatos) as Promise<Record<string, unknown>>;
+  }
+
+  it('sin parámetros, la primera página de 12', async () => {
+    await expect(validar({})).resolves.toMatchObject({ page: 1, limit: 12 });
+  });
+
+  it('acepta el tope y rechaza pasarse', async () => {
+    await expect(
+      validar({ limit: String(LIMITE_MAXIMO_POR_PAGINA) }),
+    ).resolves.toMatchObject({ limit: LIMITE_MAXIMO_POR_PAGINA });
+
+    await expect(
+      validar({ limit: String(LIMITE_MAXIMO_POR_PAGINA + 1) }),
+    ).rejects.toThrow(String(LIMITE_MAXIMO_POR_PAGINA));
+  });
+
+  it('rechaza page 0 y negativos', async () => {
+    await expect(validar({ page: '0' })).rejects.toThrow(/page/);
+    await expect(validar({ page: '-3' })).rejects.toThrow(/page/);
+  });
+
+  it('descarta `noPagination`: en una ruta sin autenticar no se hereda', async () => {
+    // Es el parámetro que devolvería el catálogo entero, que es justo lo que
+    // esta paginación viene a quitar. Por eso el DTO no extiende
+    // `PaginationDto`: heredarlo sin querer sería fácil y no se vería.
+    const salida = await validar({ noPagination: 'true', page: '1' });
+
+    expect(salida.noPagination).toBeUndefined();
+  });
+
+  it('descarta `search`, que tampoco se declaró', async () => {
+    const salida = await validar({ search: 'playa' });
+
+    expect(salida.search).toBeUndefined();
+  });
+
+  it('un parámetro de más no rompe la petición', async () => {
+    // `forbidNonWhitelisted` está en `false` a propósito: un `utm_source` o un
+    // `_t=123` para romper caché no debe devolver 400 en una ruta pública.
+    await expect(
+      validar({ page: '2', utm_source: 'boletin' }),
+    ).resolves.toMatchObject({ page: 2 });
   });
 });
