@@ -13,7 +13,6 @@ import {
   Req,
   Res,
   UseInterceptors,
-  Header,
   NotFoundException,
   ValidationPipe,
   UseGuards,
@@ -24,6 +23,11 @@ import {
 } from '@nestjs/common';
 import { Request, Response } from 'express';
 import { PaquetesService } from './paquetes.service';
+import { PaquetesPublicoService } from './application/paquetes-publico.service';
+import { PaquetesConsultasService } from './application/paquetes-consultas.service';
+import { ListadoPaquetesService } from './application/listado-paquetes.service';
+import { CrearPaqueteService } from './application/crear-paquete.service';
+import { ActualizarPaqueteService } from './application/actualizar-paquete.service';
 import { CreatePaqueteDto } from './dto/create-paquete.dto';
 import { UpdatePaqueteDto } from './dto/update-paquete.dto';
 import { CreateImagenDto } from './dto/create-imagen.dto';
@@ -36,21 +40,32 @@ import { AdminGuard } from '../auth/guards/admin.guard';
 import { AuthGuard } from '../auth/guards/auth.guard';
 import { Throttle, SkipThrottle } from '@nestjs/throttler';
 import { CacheInterceptor, CacheKey, CacheTTL } from '@nestjs/cache-manager';
+import {
+  CachePrivada,
+  CachePublica,
+} from '../common/http-cache/politica-cache';
 
 @Controller('paquetes')
 export class PaquetesPublicController {
   private readonly logger = new Logger(PaquetesPublicController.name);
 
-  constructor(private readonly paquetesService: PaquetesService) {}
+  constructor(private readonly catalogo: PaquetesPublicoService) {}
 
   // Listado público simplificado para tarjetas (sin autenticación)
+  //
+  // La única ruta realmente pública de la aplicación: no mira la identidad de
+  // quien pregunta, así que su respuesta es idéntica para todo el mundo y se
+  // puede cachear en intermediarios. Los 300 s son los mismos 5 min que ya
+  // guarda la caché en memoria, para que las dos capas caduquen a la vez en
+  // lugar de que una sirva lo que la otra ya tiró.
   @Get('/listado')
+  @CachePublica(300)
   @UseInterceptors(CacheInterceptor)
   @CacheKey('paquetes:publico:simple')
   @CacheTTL(5 * 60 * 1000) // 5 minutos (el TTL va en milisegundos)
   @Throttle({ default: { limit: 100, ttl: 60_000 } })
   findAllPublicSimple() {
-    return this.paquetesService.findAllPublicSimple();
+    return this.catalogo.findAllPublicSimple();
   }
 
   /**
@@ -72,14 +87,30 @@ export class PaquetesPublicController {
     if (!userId) {
       throw new UnauthorizedException('Usuario no autenticado correctamente');
     }
-    
-    return this.paquetesService.findAllForUser(userId, userRole);
+
+    return this.catalogo.findAllForUser(userId, userRole);
   }
 
+  /**
+   * Cacheable **solo en el navegador de quien pide**, nunca en un intermediario.
+   *
+   * La misma URL devuelve cosas distintas según quién pregunte: para un paquete
+   * privado, un usuario autorizado recibe 200 con el cuerpo y un visitante
+   * anónimo recibe 403. `public` aquí haría que una caché compartida guardara el
+   * 200 de un autorizado y se lo sirviera a cualquiera, que es exactamente la
+   * fuga que `OptionalAuthGuard` hace posible sin querer.
+   *
+   * Un minuto, y no cinco: es lo que tarda en dejar de verse un paquete que
+   * acaba de pasar a privado.
+   */
   @Get(':codigoUrl')
+  @CachePrivada(60)
   @UseGuards(OptionalAuthGuard)
   @Throttle({ default: { limit: 30, ttl: 60_000 } })
-  async findOneByCodigoUrl(@Param('codigoUrl') codigoUrl: string, @Req() req: any) {
+  async findOneByCodigoUrl(
+    @Param('codigoUrl') codigoUrl: string,
+    @Req() req: any,
+  ) {
     const user = req.user;
 
     // El ID está en 'sub' (estándar JWT) o 'id'
@@ -87,19 +118,21 @@ export class PaquetesPublicController {
     const userRole = user?.rol || user?.role;
 
     // Verificar si el usuario puede acceder a este paquete
-    const canAccess = await this.paquetesService.canUserAccessPaquete(
+    const canAccess = await this.catalogo.canUserAccessPaquete(
       codigoUrl,
       userId,
-      userRole
+      userRole,
     );
 
     if (!canAccess) {
       // Se registra el recurso, nunca la identidad ni el token del solicitante.
       this.logger.warn(`Acceso denegado al paquete privado ${codigoUrl}`);
-      throw new ForbiddenException('Este paquete es privado. Inicia sesión con una cuenta autorizada para verlo.');
+      throw new ForbiddenException(
+        'Este paquete es privado. Inicia sesión con una cuenta autorizada para verlo.',
+      );
     }
 
-    return this.paquetesService.findOnePublicByCodigoUrl(codigoUrl);
+    return this.catalogo.findOnePublicByCodigoUrl(codigoUrl);
   }
 }
 
@@ -110,6 +143,10 @@ export class PaquetesController {
 
   constructor(
     private readonly paquetesService: PaquetesService,
+    private readonly consultas: PaquetesConsultasService,
+    private readonly listado: ListadoPaquetesService,
+    private readonly crear: CrearPaqueteService,
+    private readonly actualizar: ActualizarPaqueteService,
     private readonly excelService: ExcelService,
     private readonly pdfService: PdfService,
   ) {}
@@ -118,7 +155,7 @@ export class PaquetesController {
   @UseInterceptors(CacheInterceptor)
   @CacheTTL(30 * 1000) // 30 segundos
   getStats() {
-    return this.paquetesService.getPaquetesStats();
+    return this.consultas.getPaquetesStats();
   }
 
   @Post()
@@ -127,20 +164,23 @@ export class PaquetesController {
   @UseInterceptors(LargePayloadInterceptor)
   @SkipThrottle()
   async create(
-    @Body(new ValidationPipe({
-      transform: true,
-      whitelist: true,
-      forbidNonWhitelisted: false,
-      skipMissingProperties: false, // En creación NO saltamos campos requeridos
-      // Se mantiene la forma de la respuesta de error que ya consume el frontend;
-      // lo que se quita es el volcado del payload a stdout.
-      exceptionFactory: (errors) => new BadRequestException(errors),
-    })) createPaqueteDto: CreatePaqueteDto,
+    @Body(
+      new ValidationPipe({
+        transform: true,
+        whitelist: true,
+        forbidNonWhitelisted: false,
+        skipMissingProperties: false, // En creación NO saltamos campos requeridos
+        // Se mantiene la forma de la respuesta de error que ya consume el frontend;
+        // lo que se quita es el volcado del payload a stdout.
+        exceptionFactory: (errors) => new BadRequestException(errors),
+      }),
+    )
+    createPaqueteDto: CreatePaqueteDto,
     @Req() req: Request,
   ) {
     req.setTimeout(600000);
 
-    return this.paquetesService.create(createPaqueteDto);
+    return this.crear.create(createPaqueteDto);
   }
 
   @Post(':id/imagenes')
@@ -157,29 +197,32 @@ export class PaquetesController {
   @Get()
   // Caché removido para admin no-stats
   findAll(
-    @Query(new ValidationPipe({ 
-      transform: true,
-      transformOptions: {
-        enableImplicitConversion: true, // Convierte automáticamente tipos
-      },
-      forbidNonWhitelisted: false, // Permitir filtros dinámicos
-      whitelist: false, // No remover propiedades no decoradas
-      forbidUnknownValues: false, // No rechazar valores desconocidos
-    })) 
-    paginationDto: PaquetesQueryDto
+    @Query(
+      new ValidationPipe({
+        transform: true,
+        transformOptions: {
+          enableImplicitConversion: true, // Convierte automáticamente tipos
+        },
+        forbidNonWhitelisted: false, // Permitir filtros dinámicos
+        whitelist: false, // No remover propiedades no decoradas
+        forbidUnknownValues: false, // No rechazar valores desconocidos
+      }),
+    )
+    paginationDto: PaquetesQueryDto,
   ) {
-    return this.paquetesService.findAllPaginated(paginationDto);
+    return this.listado.findAllPaginated(paginationDto);
   }
 
   @Get(':id')
   // Caché removido
   async findOne(@Param('id', ParseUUIDPipe) id: string) {
-    const paquete = await this.paquetesService.findOne(id);
-    
+    const paquete = await this.consultas.findOne(id);
+
     // Transformar usuariosAutorizados a usuariosAutorizadosIds para el frontend
     return {
       ...paquete,
-      usuariosAutorizadosIds: paquete.usuariosAutorizados?.map(u => u.id) || [],
+      usuariosAutorizadosIds:
+        paquete.usuariosAutorizados?.map((u) => u.id) || [],
     };
   }
 
@@ -189,18 +232,21 @@ export class PaquetesController {
   @SkipThrottle()
   async update(
     @Param('id', ParseUUIDPipe) id: string,
-    @Body(new ValidationPipe({
-      transform: true,
-      whitelist: true,
-      forbidNonWhitelisted: false, // No rechazar propiedades extra
-      skipMissingProperties: true,  // Permitir campos opcionales
-      exceptionFactory: (errors) => new BadRequestException(errors),
-    })) updatePaqueteDto: UpdatePaqueteDto,
+    @Body(
+      new ValidationPipe({
+        transform: true,
+        whitelist: true,
+        forbidNonWhitelisted: false, // No rechazar propiedades extra
+        skipMissingProperties: true, // Permitir campos opcionales
+        exceptionFactory: (errors) => new BadRequestException(errors),
+      }),
+    )
+    updatePaqueteDto: UpdatePaqueteDto,
     @Req() req: Request,
   ) {
     req.setTimeout(600000);
 
-    return this.paquetesService.update(id, updatePaqueteDto);
+    return this.actualizar.update(id, updatePaqueteDto);
   }
 
   @Delete(':id')
@@ -240,7 +286,7 @@ export class PaquetesController {
   @SkipThrottle()
   // Devuelve SOLO los hoteles personalizados (isCustom=true) y datos mínimos del paquete
   async getCustomHotels() {
-    return this.paquetesService.findAllCustomHotelsFull();
+    return this.consultas.findAllCustomHotelsFull();
   }
 
   @Delete(':id/hard')
@@ -263,7 +309,7 @@ export class PaquetesController {
     @Query('cliente') clienteName?: string,
   ) {
     try {
-      const paquete = await this.paquetesService.findOne(id);
+      const paquete = await this.consultas.findOne(id);
 
       if (!paquete) {
         res.status(404).json({ message: 'Paquete no encontrado' });
@@ -289,7 +335,10 @@ export class PaquetesController {
 
       res.end(excelBuffer);
     } catch (error) {
-      this.logger.error(`Error generando Excel del paquete ${id}`, error?.stack);
+      this.logger.error(
+        `Error generando Excel del paquete ${id}`,
+        error?.stack,
+      );
 
       if (!res.headersSent) {
         res.status(500).json({
@@ -307,7 +356,8 @@ export class PaquetesController {
     @Res() res: Response,
   ) {
     try {
-      const pdfBuffer = await this.pdfService.generarCotizacionPDF(id);
+      const paquete = await this.consultas.obtenerParaCotizacion(id);
+      const pdfBuffer = await this.pdfService.generarCotizacionPDF(paquete);
 
       const fileName = `cotizacion_${id}_${new Date().toISOString().split('T')[0]}.pdf`;
 

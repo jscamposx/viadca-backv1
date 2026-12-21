@@ -22,6 +22,7 @@ Este documento presenta un **diagnóstico técnico basado en evidencia directa d
    - [2.3 Problemas de escalabilidad y resiliencia](#23-problemas-de-escalabilidad-y-resiliencia)
    - [2.4 Seguridad, calidad y brechas con la documentación](#24-seguridad-calidad-y-brechas-con-la-documentación)
    - [2.5 Mapa actual de acoplamiento](#25-mapa-actual-de-acoplamiento)
+   - [2.6 Complejidad de las consultas](#26-complejidad-de-las-consultas)
 3. [Arquitectura objetivo propuesta](#3-arquitectura-objetivo-propuesta)
    - [3.1 Por qué Modular Monolith + Clean Architecture](#31-por-qué-modular-monolith--clean-architecture)
    - [3.2 Capas y Regla de Dependencia](#32-capas-y-regla-de-dependencia)
@@ -56,21 +57,22 @@ Este documento presenta un **diagnóstico técnico basado en evidencia directa d
 ## 1. Métricas del estado actual
 
 Medidas sobre el repositorio, no estimadas. La columna «Hoy» corresponde al
-estado tras la Fase 0.
+estado tras la Fase 5, no al de la Fase 0: las filas que ninguna fase ha tocado
+lo dicen en su propia lectura.
 
 | Indicador | Al auditar | Hoy | Lectura |
 | --- | --- | --- | --- |
-| Archivos fuente en `src/` | 83 `.ts` (~10,411 líneas) | **92 `.ts` (12,133 líneas)** | Creció: la Fase 0 añadió config, seguridad y herramientas de BD. La descomposición aún no ha empezado. |
-| Archivo más grande | `paquete-excel.template.ts` (1,766) | **1,767** (sin tocar) | Sigue mezclando datos, diseño, estilos y streaming. |
-| Servicio principal | `paquetes.service.ts` (1,558, 10 dependencias) | **1,601** | *God Class* intacta. Creció con las listas blancas y la invalidación de caché: **la Fase 0 la empeoró en tamaño a cambio de cerrar agujeros**. Es el objetivo de la Fase 3. |
-| Otros sobredimensionados | `usuarios.service.ts` (539), `email.service.ts` (449), `request-queue.service.ts` (416), `paquetes.controller.ts` (351), `mayoristas.service.ts` (329), `cleanup.service.ts` (297) | 504 · 451 · 416 · 333 · 358 · 340 | Prácticamente igual. No era el objetivo de la Fase 0. |
-| `app.module.ts` | 238 | **122** | Casi a la mitad: la config salió a `core/config` y la lista de entidades a `autoLoadEntities`. |
+| Archivos fuente en `src/` | 83 `.ts` (~10,411 líneas) | **135 `.ts` (14,047 líneas)** | Más archivos y más líneas, y es lo esperado: descomponer dos archivos de 1,400 y 1,767 líneas en veinte produce más archivos y añade las cabeceras de cada uno. Lo que bajó es el tamaño del archivo típico, que es lo que se quería. |
+| Archivo más grande | `paquete-excel.template.ts` (1,766) | **`usuarios.service.ts` (495)** | La plantilla de Excel pasó de 1,767 a **203** repartida en ocho módulos. El mayor de todo `src/` es ahora un tercio de lo que medía el peor, y es un servicio que nadie ha tocado aún. |
+| Servicio principal | `paquetes.service.ts` (1,558, 10 dependencias) | **191** | De 1,416 a 191: solo ciclo de vida (`softDelete`, `restore`, `hardDelete`, `createImage`). El resto salió a los ocho servicios de `paquetes/application/`. |
+| Otros sobredimensionados | `usuarios.service.ts` (539), `email.service.ts` (449), `request-queue.service.ts` (416), `paquetes.controller.ts` (351), `mayoristas.service.ts` (329), `cleanup.service.ts` (297) | 495 · 459 · **borrado** · 359 · 150 · 340 | `request-queue.service.ts` desapareció entero en la Fase 5 y `mayoristas.service.ts` bajó a 150. Los otros cuatro siguen pendientes: no han sido objetivo de ninguna fase todavía. |
+| `app.module.ts` | 238 | **136** | Casi a la mitad: la config salió a `core/config` y la lista de entidades a `autoLoadEntities`. Subió algo desde los 122 de la Fase 0 por los módulos añadidos después, y bajó un interceptor global al retirarse la cola. |
 | Entidades compartidas vs. locales | 8 en `src/entities/` + 1 en `paquetes/entidades/` | Igual | Sin límites de agregado. |
-| Acceso directo a repositorios ajenos | `PaquetesModule` (7), `CleanupModule` (4), `UsuariosModule` (2), `MayoristasModule` (2), `PdfModule` (1) | Igual | Encapsulación entre módulos aún rota. |
+| Acceso directo a repositorios ajenos | `PaquetesModule` (7), `CleanupModule` (4), `UsuariosModule` (2), `MayoristasModule` (2), `PdfModule` (1) | **`PaquetesService` 7 → 1** (solo el suyo), `PdfModule` 1 → **0**, `MayoristasService` y `ContactoService` → **0** | Fases 3 y 4. Quedan `CleanupModule` (4) y `UsuariosModule` (2). |
 | Instancias de `CacheModule.register` | **6** | **1** | Una sola caché global, TTL en milisegundos. |
 | Llamadas a `console.*` en `src/` | **70** | **0** en código de aplicación (20 en scripts de terminal, donde son la interfaz) | Incluía volcados de payload y trazas de autorización con `userId`. |
 | Accesos a `process.env` | **8** archivos | **1** (`app.module.ts`, para `envFilePath`: se necesita antes de que exista la config) | Centralizado y validado con zod. |
-| Archivos de test | 2 en `test/`, 0 en `src/`; jest no descubría ninguno | **4 suites, 72 pruebas** | El spec que no se ejecutaba resultó estar roto. |
+| Archivos de test | 2 en `test/`, 0 en `src/`; jest no descubría ninguno | **21 suites, 363 pruebas** (5 snapshots) | Las de caracterización son las que han encontrado fallos reales: el arnés del Excel destapó, en su primera ejecución, que un refactor mío había roto toda la exportación. |
 | Migraciones de base de datos | 0; `data-source.ts` inexistente | DataSource, scripts y sondeos listos; **0 migraciones escritas** | La reestructuración es la Fase 1. |
 
 ---
@@ -260,6 +262,133 @@ flowchart LR
     CLN --> CLD
     CLN --> ENT
 ```
+
+### 2.6 Complejidad de las consultas
+
+**Medido contra una base de datos real**: MySQL 8.0.46 local, 20.000 paquetes,
+160.000 imágenes, 60.000 destinos, 1.000 hoteles. Las cifras salen de ejecutar
+los servicios de verdad —no SQL escrito a mano que se les parezca— con
+`relationLoadStrategy` por defecto y el logger de TypeORM contando consultas.
+
+Esto importa porque **tres de las conclusiones que se sacaron leyendo el código
+resultaron falsas**, y solo se cayeron al cronometrarlas. Están anotadas abajo.
+
+#### Lo que se arregló: el listado paginado, 57 veces más rápido
+
+| | antes | después |
+| --- | --- | --- |
+| `findAllPaginated` (página 1, 6 filas) | **1.715 ms** | **30 ms** |
+
+Dos causas, las dos de forma de consulta, ninguna de índices.
+
+**1. El `COUNT` se hacía sobre la unión de las colecciones.** Para devolver un
+único número, la consulta unía `imagenes` y `mayoristas` y luego aplicaba
+`COUNT(DISTINCT p.id)`. Ocho imágenes por paquete son ocho veces más filas
+intermedias que recorrer para llegar al mismo total: **839 ms con los `join`,
+4 ms sin ellos**. Ninguna entrada de `FILTROS_PERMITIDOS` ni la búsqueda general
+mira `imagenes`, así que esa unión nunca hizo falta para contar; `mayoristas` sí
+puede hacer falta, y ahora se une solo cuando algún filtro la usa. La decisión se
+deriva de la propia lista blanca, para que un filtro nuevo sobre `mayoristas.*`
+la recoja sin que nadie se acuerde de tocar esto.
+
+**2. `skip`/`take` sobre un `leftJoin` de colecciones materializa la unión
+entera.** TypeORM no puede paginar en la consulta principal —una fila por imagen
+daría seis imágenes, no seis paquetes—, así que arma una tabla derivada con
+**toda** la unión y le aplica `DISTINCT … LIMIT 6` encima: unas 160.000 filas,
+`contenido` (`mediumtext`) incluido, para quedarse con seis ids. Ahora se piden
+primero los ids de la página, sin unir ninguna colección, y después sus datos
+acotados con `IN`.
+
+Verificado comparando la salida de 14 combinaciones de filtros, orden, búsqueda y
+paginación contra el código original: **idéntica en las 14**, campo por campo.
+
+#### Dos fallos de corrección que esto destapó
+
+**La búsqueda general no llevaba paréntesis.** La cláusula era una cadena con
+`OR` sueltos, y como `AND` liga más fuerte, lo que MySQL leía era
+`(eliminado_en IS NULL AND titulo LIKE x) OR codigo_url LIKE x OR …`. No colaba
+paquetes borrados de milagro: `eliminadoEn` es `@DeleteDateColumn`, así que
+TypeORM añade por su cuenta un `AND (eliminado_en IS NULL)` ya entre paréntesis,
+y **ese** era el que sostenía el filtro; el `.where()` del servicio quedaba
+absorbido por el `OR` y no pintaba nada. Se comprobó marcando un paquete como
+borrado y buscándolo por su `codigo_url`: no aparece. Pero es una trampa —
+cualquier condición añadida después cae dentro del `OR` y deja de aplicarse, que
+es exactamente lo que pasó al paginar por ids: el `IN (…)` se ató solo a la última
+rama y la página devolvió 100 filas en vez de 10. Ahora va en `Brackets`.
+
+**La paginación no desempataba.** Con dos filas del mismo precio o título, el
+reparto entre páginas cambiaba de una consulta a otra: una fila podía salir dos
+veces y otra ninguna. TypeORM añadía un `, p_id ASC` en su subconsulta de ids;
+al pedir los ids a mano hay que ponerlo a mano. Se detectó porque la salida
+difería del original justo en el caso de orden por precio, donde todas las filas
+sembradas empatan.
+
+#### Los índices no estaban justificados
+
+El diagnóstico de partida se confirmó —`grep -rn "@Index" src` no devuelve nada,
+y la base solo tiene lo que MySQL crea sola: claves primarias, `unique` y claves
+foráneas—, pero **la conclusión que se sacó de él era falsa**.
+
+Se crearon los cuatro índices que la lectura señalaba
+(`eliminado_en, activo, es_publico, creado_en`, y los `(paquete_id, orden)`) y se
+midió con ellos y sin ellos, antes y después de arreglar las consultas:
+
+| | con índices | sin índices |
+| --- | --- | --- |
+| listado paginado, 14 casos | 9–271 ms | 9–271 ms |
+
+**Ninguna diferencia medible.** El `EXPLAIN` confirma por qué: el filtro de este
+listado es `eliminado_en IS NULL`, que casa con 18.000 de 20.000 filas. Un índice
+no selectivo no ahorra nada, y recorrer la tabla entera *es* el plan correcto.
+Antes de arreglar las consultas tampoco ayudaban, por otra razón: el coste no
+estaba en encontrar las filas sino en el producto cartesiano de después.
+
+Así que **no se añade ninguna migración de índices**. Cuando el catálogo crezca o
+aparezcan filtros selectivos de verdad, la medición hay que repetirla; los
+scripts para sembrar y medir están descritos aquí y se rehacen en una tarde.
+
+> **Lo que sí quedó anotado para la Fase 1.** `imagenes.paquete_id`,
+> `imagenes.hotel_id`, `destinos.paquete_id` e `itinerario.paquete_id` son
+> `varchar(255)` —1.020 octetos— mientras las claves a las que apuntan son
+> `varchar(36)`, 144. Siete veces más anchas, en los índices del `join` más
+> transitado del esquema. Es un cambio de tipo de columna, así que pertenece a la
+> migración de la Fase 1, que ya toca estas tablas. No se midió su efecto por
+> separado.
+
+#### Las otras tres consultas
+
+| Consulta | Antes | Ahora | Qué se hizo |
+| --- | --- | --- | --- |
+| `getPaquetesStats` | 3 consultas encadenadas | **16 ms**, 2 en paralelo | `inactivos` es `total − activos` por definición: su consulta no aportaba ningún dato. Las dos que quedan no dependen una de otra, así que van con `Promise.all`. |
+| `findAllCustomHotelsFull` | catálogo entero, filtrado en JavaScript | **159 ms**, 500 filas | El `isCustom` se comprobaba después, en un bucle, así que MySQL mandaba todos los paquetes para tirar casi todos. Ahora el filtro va en el `WHERE`, por ruta de propiedad (`hotel: { isCustom: true }`) y no por nombre de columna, para que sobreviva al renombrado de la Fase 1. |
+| `findAllPublicSimple` | 2.927 ms | **2.771 ms** | Sin arreglar. Ver abajo. |
+
+#### `findAllPublicSimple`: el que queda, y por qué no se tocó
+
+Es el endpoint público más transitado y el único que sigue caro. Une `imagenes` y
+`destinos` a la vez, y unir **dos** colecciones multiplica: 7.791 paquetes × 8
+imágenes × 3 destinos = **186.984 filas** para devolver 7.791 registros.
+
+Se probaron las tres salidas que la lectura del código sugería. **Las tres
+fallaron**, y esto es lo que justifica haber montado la base de datos:
+
+| Intento | Resultado |
+| --- | --- |
+| Pedir solo las columnas que el DTO usa | 1.362 → 1.042 ms. Solo un 23%: el coste son las filas, no las columnas. |
+| Traer solo la primera imagen con `ROW_NUMBER() OVER (PARTITION BY …)` | 1.357 ms, **igual de lento** pese a devolver 24 veces menos filas. |
+| `relationLoadStrategy: 'query'` de TypeORM, una consulta por relación | **Más de 300 segundos.** Abortado por tiempo de espera. |
+
+La consulta base, en cambio, tarda 29 ms: traer los ids que cumplen el filtro es
+barato. Todo el coste está en el transporte de las colecciones.
+
+Lo que de verdad lo arregla no es SQL: **este endpoint no pagina**. No acepta
+parámetros y devuelve el catálogo activo completo, 7.791 registros, a cualquiera
+sin autenticar. Eso es un cambio de contrato de la API —rompe al frontend— y no
+cabe en un commit de optimización de consultas. Queda propuesto, con estas cifras
+detrás, no decidido.
+
+> La caché HTTP de la Fase 5 (`@CachePublica(300)`) tapa el caso medio, pero no
+> este: la primera petición después de cada expiración sigue pagando los 2,7 s.
 
 ---
 
@@ -1108,32 +1237,272 @@ contrato HTTP no cambia (mismas rutas, mismo JSON).
 La fase cara: `paquetes` (1,601 líneas), `usuarios`, la plantilla de Excel
 (1,767) y el PDF.
 
-| Acción | Detalle |
-| --- | --- |
-| Separar `users` de `auth` | Rompe el import circular. |
-| Descomponer `paquetes.service.ts` | Casos de uso + entidad de dominio `TravelPackage` + repositorio TypeORM. |
-| Dividir `paquete-excel.template.ts` | Builders por sección. |
-| Desacoplar `PdfService` | Hoy inyecta `Repository<Paquete>` directamente. |
+| Acción | Estado | Detalle |
+| --- | --- | --- |
+| Separar `users` de `auth` | ✅ hecho | Se adelantó a la Fase 3, junto con `mayoristas` y `contacto` en cuatro capas. No había import circular: el acoplamiento era que cinco módulos importaban `UsuariosModule` solo por los guards. |
+| Desacoplar `PdfService` | ✅ hecho | Ya no inyecta `Repository<Paquete>`: recibe el paquete cargado. `PdfModule` dejó de registrar `TypeOrmModule`. |
+| Dividir `paquete-excel.template.ts` | ✅ hecho | **1.767 → 203**, en ocho módulos: estilos (354), hoja de detalles (363), cabecera y pie (327), primitivas de dibujo (205), secciones de contenido (185), formateo (165), el libro (158) y marca (60). Con la salida intacta: las cinco instantáneas pasaron sin tocarlas en los cinco cortes. |
+| Descomponer `paquetes.service.ts` | ✅ hecho | **1.601 → 191.** Primero salieron las reglas de acceso, las imágenes, las fechas, los valores por defecto y los campos actualizables; luego los 7 repositorios se fueron tras dos puertos. Eso lo dejó en 1.416, y ahí se acabó lo que da de sí extraer: el resto era coordinación. El último paso fue partirlo en un caso de uso por archivo, siguiendo la costura que ya marcaban los dos controladores. De paso se fueron 114 líneas de código muerto (`remove`, `findAllPaquetes`, `removeImage`), que ya lo estaba en `main`. |
 
 **Requisito previo, no negociable:** cobertura de pruebas sobre el
 comportamiento actual *antes* de mover nada. Lección 2 de la Fase 0.
 
+**Y en esta fase se incumplió, con consecuencias.** La plantilla de Excel se
+troceó una primera vez sin una sola prueba encima. Al convertir los métodos de
+estilos en funciones sueltas quedaron **diez llamadas diciendo `this.`**, que en
+una función suelta es `undefined`: durante cinco commits, **cualquier
+exportación a Excel lanzaba un TypeError**. Pasó por dos agujeros a la vez:
+`noImplicitThis` está apagado, así que `tsc` no dijo nada, y las 281 pruebas que
+había no tocaban ese camino. El typecheck y el build limpios eran ciertos y aun
+así no significaban que el Excel funcionara.
+
+Lo encontró el arnés de caracterización en cuanto se escribió, que es justo lo
+que el requisito previo pedía desde el principio. La moraleja no es «escribir
+más pruebas»: es que **un refactor sin pruebas de su salida no es verificable**,
+por mecánico que parezca el cambio.
+
 **Criterio de éxito:** archivos por debajo de 250–300 líneas; cero imports
 circulares; más del 70 % de cobertura en `domain/` y `application/`.
 
+**Cómo quedó `paquetes` al cerrar la descomposición** (1.601 líneas en un
+archivo → 1.787 repartidas en nueve, más 518 de reglas puras en ocho archivos
+de `domain/`):
+
+| Archivo | Líneas | Qué hace |
+| --- | --- | --- |
+| `paquetes.service.ts` | 191 | Ciclo de vida: `softDelete`, `restore`, `hardDelete`, `createImage`. |
+| `application/crear-paquete.service.ts` | 230 | `create`, con su transacción. |
+| `application/actualizar-paquete.service.ts` | 177 | `update`. |
+| `application/listado-paquetes.service.ts` | 239 | `findAllPaginated` y sus dos listas blancas. |
+| `application/paquetes-consultas.service.ts` | 165 | El resto de consultas de administración. |
+| `application/paquetes-publico.service.ts` | 321 | El catálogo público. |
+| `application/ensamblaje-paquete.service.ts` | 166 | Lo que `create` y `update` comparten. |
+| `application/imagenes-paquete.service.ts` | 260 | Imágenes y Cloudinary. |
+| `application/cache-paquetes.service.ts` | 38 | Invalidación del listado público. |
+| `domain/` (8 archivos) | 518 | Reglas puras, sin Nest ni TypeORM. |
+
+**El patrón que acabó usándose en todo el módulo de Excel**, y que no era el
+previsto: cada función **recibe la fila en la que empieza y devuelve en cuál
+termina**. Lo natural parecía una clase dueña del cursor y la hoja, pero eso
+obligaba a reescribir los 184 sitios que tocaban `this.currentRow` y
+`this.worksheet`. El trato de la fila por parámetro salía casi gratis —15
+llamadas— y ya estaba en uso en la hoja de detalles. Cuando al final quedaban
+solo 65 sitios y la clase volvía a ser viable, ya no era la respuesta: habría
+metido un segundo patrón donde el módulo entero usaba uno.
+
+**Código muerto retirado en la fase: 334 líneas**, todas muertas ya en `main`. De
+`paquetes`: `remove` (82), `findAllPaquetes` (29), `removeImage` (3). Del Excel:
+`addClientInfo` (34), `getColorsByCategory` (23), `buildModernItinerario` (23),
+`addRichTextContent` (12), `addCustomDataValidation` (10), `addAdvancedMetadata`
+(8), `addSimpleChart` (7), `generatePDF` (3). Las dos secciones de Excel las
+destapó el linter al quedarse como imports sin usar tras extraerlas: **la hoja
+principal nunca ha pintado un itinerario ni los datos del cliente**. El
+itinerario sí sale, pero en la segunda hoja.
+
+Dos siguen por encima de 300: `paquetes-publico.service.ts` (321) y el
+controlador (359). El primero se partiría sacando `findAllForUser`; el segundo
+es un controlador, que es donde el criterio importa menos.
+
+**El corte no lo elegí yo: lo marcaban los controladores.** `PaquetesPublicController`
+usaba exactamente cinco métodos y `PaquetesController` los otros doce, y el
+grupo público resultó no llamar a ninguno de escritura. La separación ya existía
+de hecho; lo único que faltaba era que se notara en los archivos.
+
+**Lo que el compilador cazó al partirlo, y conviene no olvidar.** `PaquetesService`
+hereda de `SoftDeleteService`, que trae su propio `findOne` devolviendo
+`T | null`. El `findOne` de paquetes era un **override** que lanza 404. Al
+llevárselo al servicio de consultas, las llamadas pasaron a resolverse contra el
+del padre: un paquete inexistente habría devuelto `null` en vez de 404, sin que
+nada fallara. Lo salvó que el `null` rompía un tipo más abajo. Queda fijado en
+`test/paquetes-consultas.spec.ts`, y comprobado por mutación: al quitar el
+`throw`, tres de las cuatro pruebas fallan.
+
+**Lección de esta fase, y es la razón de que el requisito previo exista.**
+Dos «simplificaciones obvias» resultaron no serlo, y en ambos casos lo que lo
+demostró fue comparar las dos implementaciones por fuerza bruta **antes** de
+sustituir nada:
+
+- El ternario anidado de `prepareImagesForSave` parecía reducirse a «si no es
+  cloudinary, `null`». De 80 combinaciones de entrada, **32 difieren**: cuando
+  el valor existente es `''` o `undefined`, el original devuelve ese valor. Para
+  TypeORM `undefined` significa «no toques la columna» y `null` significa
+  «ponla a NULL», así que la simplificación habría empezado a escribir en la
+  base de datos donde antes no se escribía.
+- El recorte de canales de `lightenColor` sí resultó equivalente (0 de 64
+  combinaciones difieren), pero mi razonamiento sobre por qué lo era estaba
+  equivocado: creía que un hex inválido propagaría `NaN`, y lo que ocurre es que
+  los operadores de bits lo convierten en 0.
+
+En los dos casos la conclusión correcta salió de ejecutar el código, no de
+leerlo.
+
 ---
 
-### Fase 5 — Concurrencia y recursos
+### Fase 5 — Concurrencia y recursos ✅
 
-| Acción | Detalle |
+| Acción | Estado |
 | --- | --- |
-| Retirar el `QueueInterceptor` global | Hoy encola **todas** las peticiones, incluidas las ligeras. Sustituirlo por `p-limit` en las tareas pesadas (exportaciones, imágenes). **Adelantado: es requisito previo de la Fase 1**, porque esa migración elimina la tabla que el interceptor escribe. |
-| `Cache-Control` | La caché en memoria ya está unificada; falta la capa HTTP. |
-| Acotar listados grandes | `limit` no tiene tope y `noPagination=true` devuelve la tabla entera. Limitar solo uno no protege de nada: es una sola decisión. |
+| Acotar listados grandes | ✅ `limit` tope 100, `noPagination` tope 1000. Se comprueba entre contar y traer: el conteo ya está hecho, así que no cuesta una consulta extra, y corta antes de cargar las filas en memoria, que es justo lo que se quería impedir. |
+| Retirar el `QueueInterceptor` global | ✅ Retirado entero, con su servicio, su módulo, su entidad y los cinco endpoints de `/admin/queue`. Sustituido por un limitador propio en las tareas pesadas. |
+| `Cache-Control` | ✅ Interceptor global con el defecto en `no-store` y tres rutas que optan por cachear. |
+
+#### Lo que la cola hacía de verdad, que no era lo que esta tabla decía
+
+La acción decía «hoy encola **todas** las peticiones, incluidas las ligeras».
+Es falso, y conviene dejarlo escrito porque cambia qué había que proteger.
+`queue.interceptor.ts` decidía así:
+
+```ts
+const shouldEnqueue = !skip && method !== 'GET';
+```
+
+**Solo encolaba métodos mutadores.** De las dos exportaciones, las dos son
+`GET`, así que **la cola nunca las frenó**; y `GET pdf/:id` lleva además
+`@SkipThrottle()`, con lo que no tenía ni cola ni límite de tasa: era la ruta
+más cara y la menos protegida de la aplicación. Lo único pesado que la cola sí
+acotaba eran las subidas de imágenes, que van por `POST`.
+
+De ahí el orden en que se hizo: **primero el limitador, después el retiro**.
+Quitar la cola antes habría dejado las subidas de imágenes sin tope ninguno
+entre peticiones, aunque fuera por un commit.
+
+Y de ahí también los números elegidos: imágenes a **3**, el mismo
+`maxConcurrency` que tenía el `RequestQueueService`, para no cambiar el
+comportamiento de producción en el mismo paso en que se cambia el mecanismo;
+exportaciones a **2**, que es protección nueva donde no había ninguna.
+
+#### Por qué un limitador propio y no `p-limit`
+
+El `p-limit@7` que esta guía recomendaba es `type: module`, y el proyecto es
+CommonJS: la última versión que se puede `require` es la **3.1.0, de 2020**.
+Entre fijar una dependencia abandonada en un major viejo y escribir ochenta
+líneas que se pueden probar, se tomó lo segundo, que es la alternativa que la
+propia tabla de herramientas ya contemplaba («o semáforo nativo en TS»).
+
+`src/common/concurrency/limitador.ts` limita cuántas tareas corren a la vez y
+pone el resto en cola, en orden de llegada. **No** rechaza por cola llena, a
+diferencia del servicio que sustituye, que devolvía error pasadas 200: acotar la
+*entrada* ya lo hace el `@Throttle` de cada ruta, y limitar dos veces lo mismo
+solo daría dos sitios donde mirar cuando algo se atasque.
+
+#### Lo que se verificó ejecutando, no leyendo
+
+- **El `finally` es lo que impide el bloqueo.** Sustituirlo por tres sentencias
+  seguidas (`const r = await tarea(); liberar(); return r;`) deja dos pruebas
+  colgadas hasta agotar el tiempo: una tarea que falla no devuelve su hueco y el
+  limitador se cierra solo, poco a poco, hasta quedar mudo.
+- **Mi explicación del riesgo de anidar era falsa.** Escribí que una tanda
+  anidada con tope tres se bloquearía esperando un hueco que ella misma retiene,
+  y la prueba lo desmintió: retiene uno, le quedan dos, y sus hijas pasan de una
+  en una. El bloqueo necesita que **todos** los huecos estén en manos de tandas
+  —tres administradores subiendo a la vez con tope tres—, y entonces es
+  permanente. El riesgo es real, pero no por el motivo que yo había dado; las
+  dos mitades están pinchadas en `test/limitador.spec.ts`.
+- **El cableado no lo ve el compilador.** Los limitadores se inyectan con
+  tokens de texto (`@Inject('LIMITADOR_EXPORTACIONES')`), así que una errata
+  pasa el typecheck entero. Comprobado cambiándolo a `'LIMITADOR_EXPORTACIONE'`:
+  `tsc --noEmit` devuelve **0 errores** y `test/concurrency.module.spec.ts`
+  falla **2 pruebas**. Por eso esa suite existe.
+- **La superficie HTTP cambió solo donde debía.** Diff de los decoradores de
+  ruta, `@UseGuards` y `@HttpCode` de todos los controladores, antes y después:
+  desaparecen exactamente las 5 rutas de `admin/queue` y sus 5 `@UseGuards`, y
+  **ninguna línea más** de las 125.
+- **`entities-snake-case.patch` ya no aplica.** Comprobado con
+  `git apply --check`: falla en `src/app.module.ts` y en los tres archivos de la
+  cola que ya no existen. Está anotado en el borrador y en el LEEME de la
+  migración, porque es un paso que la Fase 1 daba por hecho.
+
+#### Lo que el limitador de exportaciones no hace
+
+Conviene no venderlo como lo que no es. Construir un libro de ExcelJS o un PDF
+de pdfkit es trabajo de CPU en el único hilo de Node: dos exportaciones a la vez
+no corren en paralelo, se turnan en los `await`. El tope acota la **memoria**
+—cada exportación mantiene su buffer entero en RAM— y hace que un pico quede en
+cola en vez de amontonar veinte libros a medio construir.
+
+**Que una exportación no bloquee el `login` mientras corre exige un
+`worker_thread`, y eso no se ha hecho.** El criterio de éxito de abajo está
+cumplido a medias y es honesto decirlo: un pico ya no amontona trabajo sin
+límite, pero una sola exportación en curso sigue ocupando el hilo.
+
+#### `Cache-Control`: el defecto es no almacenar
+
+Hasta ahora la aplicación **no enviaba ninguna cabecera de caché**, y eso no
+significa «no cachear». Ante una respuesta a un `GET` sin `Cache-Control` ni
+`Expires`, un intermediario puede aplicar su propia heurística y guardarla
+igualmente. Entre las rutas sin cabecera había listados de administración y
+documentos con precios.
+
+Así que el interceptor global escribe `no-store` y cachear **se pide ruta a
+ruta**. El sentido contrario —cachear por defecto y excluir a mano— pone el
+fallo del lado caro: olvidar una exclusión expone datos, olvidar una inclusión
+solo deja de ahorrar trabajo.
+
+| Ruta | Política | Por qué |
+| --- | --- | --- |
+| `GET /paquetes/listado` | `public, max-age=300` | No mira la identidad: su respuesta es idéntica para todo el mundo. Los 300 s son los mismos 5 min de su caché en memoria, para que las dos capas caduquen a la vez. |
+| `GET /contacto` | `public, max-age=300` | Configuración del sitio, igual para cualquiera. Mismo TTL que el servicio. |
+| `GET /paquetes/:codigoUrl` | `private, max-age=60, must-revalidate` + `Vary` | **Su cuerpo depende de quién pregunta.** |
+| Todo lo demás | `no-store` | Incluidas las exportaciones y las rutas de administración. |
+
+**Por qué `:codigoUrl` es privada y no pública.** Lleva `OptionalAuthGuard`, así
+que la misma URL devuelve cosas distintas: para un paquete privado, un usuario
+autorizado recibe 200 con el cuerpo y un visitante anónimo recibe 403. Con
+`public`, una caché compartida habría guardado el 200 del autorizado y se lo
+habría servido a cualquiera. El `Vary` nombra `Authorization` **y** `Cookie`
+porque `extraerToken` lee la cabecera y, si no la hay, la cookie `access_token`:
+con una sola de las dos, la otra vía quedaría sin distinguir.
+
+**Cómo el interceptor se equivoca siempre del lado seguro.** Escribe `no-store`
+*antes* de ejecutar el handler y solo lo sustituye por la política declarada si
+el handler **termina bien**. De ahí salen solos tres casos fáciles de pasar por
+alto: un 500 en una ruta cacheable no se queda cacheado cinco minutos; las
+exportaciones, que escriben en `@Res()` y ya han mandado las cabeceras cuando el
+interceptor vuelve a mirar, salen con `no-store`; y una ruta nueva que no declare
+nada tampoco se cachea por descuido. Los métodos mutadores no admiten política
+aunque alguien decore el controlador entero.
+
+Verificado **por mutación**, con 31 pruebas (16 unitarias y 15 que levantan un
+Nest de verdad y leen las cabeceras por HTTP con supertest):
+
+| Mutación | Pruebas que fallan |
+| --- | --- |
+| Quitar la guarda de `headersSent` | 1 |
+| Poner la cabecera conservadora *después* del handler | 10 |
+| Dejar pasar los métodos mutadores | 5 |
+
+#### Un agujero de autorización que esto destapó, y que **no** arreglé
+
+Al clasificar las rutas para decidir la política salió esto: **ocho rutas `GET`
+de administración no llevan ningún guard**.
+
+```
+GET /admin/paquetes              GET /admin/mayoristas
+GET /admin/paquetes/:id          GET /admin/mayoristas/:id
+GET /admin/paquetes/deleted/list GET /admin/mayoristas/deleted/list
+GET /admin/paquetes/stats/overview GET /admin/mayoristas/stats/overview
+```
+
+No hay `@UseGuards` en el método, **ni en la clase**, y el único guard global es
+`ThrottlerGuard`. `findAll` devuelve el listado completo —privados incluidos— y
+`findOne` devuelve además `usuariosAutorizadosIds`. Las exportaciones
+`GET excel/:id` y `GET pdf/:id` están igual.
+
+**No lo introdujo este refactor:** comprobado contra `git archive main`, en
+`main` están exactamente igual de abiertas. Y no lo arreglo aquí porque añadir
+`AdminGuard` cambia el contrato HTTP de ocho rutas y puede romper al frontend de
+administración si hoy se apoya en que están abiertas: es una decisión que no me
+corresponde tomar de paso, en un commit sobre cabeceras de caché.
+
+Lo que sí hice es **que la capa de caché no lo empeore**: esas rutas se quedan en
+`no-store`, porque cachearlas convertiría una fuga en una fuga servida por
+terceros. Y hay una prueba —`admin/paquetes … NO declara política`— puesta ahí
+para que nadie les ponga una política «de paso» mientras el agujero siga abierto.
 
 **Criterio de éxito:** un pico de exportaciones no bloquea `login` ni las
-consultas de lectura; el cron no se solapa (ya resuelto en la Fase 0 con un
-guard, pendiente `GET_LOCK` si llega a haber más de una instancia).
+consultas de lectura (**parcial**: acotado, no eliminado — ver arriba); el cron
+no se solapa (ya resuelto en la Fase 0 con un guard, pendiente `GET_LOCK` si
+llega a haber más de una instancia).
 
 ---
 
@@ -1142,11 +1511,11 @@ guard, pendiente `GET_LOCK` si llega a haber más de una instancia).
 ```
 Fase 0 ✅
    │
-   ├──► Fase 2 🔄 ──► Fase 3 ──► Fase 4
+   ├──► Fase 2 ✅ ──► Fase 3 ✅ ──► Fase 4 ✅ ──► Fase 5 🔄
    │
-   └──► [retirar QueueInterceptor]  ──►  Fase 1 (BD) ⏸
-            (trozo de la Fase 5)              ▲
-                                              └── necesita: espejo de producción
+   └──► [retirar QueueInterceptor] ✅  ──►  Fase 1 (BD) ⏸
+            (trozo de la Fase 5)                 ▲
+                                                 └── necesita: espejo de producción
 ```
 
 La Fase 2 no depende de la Fase 1, así que avanza mientras aquella está
@@ -1154,9 +1523,12 @@ aplazada. Dos restricciones:
 
 1. **La Fase 2 no toca entidades.** Si lo hiciera, el parche de la Fase 1
    dejaría de aplicar.
-2. **La Fase 1 ya no puede ir antes que el trozo de la Fase 5** que retira el
-   `QueueInterceptor`, porque la migración elimina la tabla que ese interceptor
-   escribe.
+2. ~~**La Fase 1 ya no puede ir antes que el trozo de la Fase 5** que retira el
+   `QueueInterceptor`~~ **Resuelto.** El interceptor ya no existe, así que la
+   única dependencia que iba en sentido contrario al orden de las fases queda
+   cerrada y la Fase 1 solo espera al espejo de producción. Lo que sí dejó
+   pendiente: **`entities-snake-case.patch` hay que regenerarlo**, porque sus
+   hunks tocan archivos de la cola que ya no están.
 
 ---
 
@@ -1166,7 +1538,7 @@ aplazada. Dos restricciones:
 | --- | --- | --- |
 | Validación de configuración | `zod` | **Hecho en la Fase 0:** `ConfigModule.forRoot({ validate })` con fallo rápido que lista todo lo que falta. |
 | Logging estructurado | `nestjs-pino` + `pino-http` | Logs JSON rápidos, bajo overhead en CPU/RAM, `correlationId` y redacción de campos sensibles |
-| Control de concurrencia ligero | `p-limit` *(o semáforo nativo en TS)* | Fase 5. Costo \$0, sin servicios externos; limita tareas pesadas para proteger CPU mínimo. |
+| Control de concurrencia ligero | ~~`p-limit`~~ → **semáforo nativo en TS** | **Hecho en la Fase 5**, con la segunda opción: `p-limit@7` es `type: module` y el proyecto es CommonJS, así que la última versión instalable sería la 3.1.0 (2020). `src/common/concurrency/limitador.ts`, sin dependencias nuevas. |
 | Caché unificada en memoria | `@nestjs/cache-manager` + `cache-manager` | **Hecho en la Fase 0:** una sola instancia global, TTL en milisegundos. Ojo: `max` **no es una opción válida** en `cache-manager` v7 (comprobado en los tipos instalados); acotar el tamaño exige configurar el store Keyv. |
 | Eventos internos | `@nestjs/event-emitter` | Desacopla notificaciones y efectos secundarios entre módulos en el mismo proceso |
 | Health checks | `@nestjs/terminus` | Endpoints `/health/live` y `/health/ready` (MySQL, heap y disco) |

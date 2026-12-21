@@ -56,8 +56,8 @@ corrige la cadena completa: `TaskMetadata.userId`, las firmas de
 > Consecuencia: el filtro `usuarioId` del panel de administración de la cola
 > nunca funcionó. Después del parche aceptará uuids, pero **los datos
 > históricos no se recuperan**: la migración descarta esa columna y la recrea.
-> Si el bloque E8 decide retirar el `QueueInterceptor`, esta tabla sobra entera
-> y todo este punto desaparece.
+> La Fase 5 retiró el `QueueInterceptor`, así que esta tabla sobra entera y
+> todo este punto desaparece: no hay panel que arreglar ni filtro que migrar.
 
 ## Decisiones tomadas (18 dic 2026)
 
@@ -65,16 +65,20 @@ corrige la cadena completa: `TaskMetadata.userId`, las firmas de
 desaparece. Su `usuarioId` guardaba un uuid en un `int`, así que el histórico no
 es interpretable y no hay nada que preservar.
 
-> ⚠️ **Esto crea un requisito de orden.** Esa tabla la escribe el
-> `QueueInterceptor` global. Borrarla mientras el interceptor sigue activo hace
-> fallar la aplicación en la primera petición que intente registrar. **Retirar
-> el interceptor y la entidad `QueueTaskHistory` deja de ser trabajo de la Fase
-> 5 y pasa a ser requisito previo de esta migración.**
+> ✅ **El requisito de orden que esto creaba ya está cumplido** (Fase 5, 20 dic
+> 2026). Esa tabla la escribía el `QueueInterceptor` global, y borrarla con el
+> interceptor activo habría hecho fallar la aplicación en la primera petición
+> que intentara registrar. Se retiraron el interceptor, el
+> `RequestQueueService`, la entidad `QueueTaskHistory`, el módulo y los cinco
+> endpoints de `/admin/queue`. **La tabla sigue en producción y este `DROP` es
+> lo único que falta.**
 >
-> Efecto sobre `entities-snake-case.patch`: los trozos que tocaban `usuarioId`
-> (la entidad, `TaskMetadata` y los DTOs de filtro de la cola) sobran una vez
-> que la tabla y el interceptor desaparecen. Hay que regenerar el parche sin
-> ellos, o aplicarlos y borrarlos después junto con el módulo.
+> ⚠️ **Efecto pendiente sobre `entities-snake-case.patch`: ya no aplica.** Sus
+> hunks tocan `src/app.module.ts`, `src/entities/queue-task-history.entity.ts`,
+> `src/common/services/request-queue.service.ts` y
+> `src/common/dto/queue-task.dto.ts`; los tres últimos ya no existen y el
+> primero cambió. **Hay que regenerar el parche sin esos trozos antes del paso
+> 6**, y comprobarlo con `git apply --check`.
 
 **`contacto` se renombra a `configuracion_contacto`.** Guarda una sola fila con
 la configuración de contacto del sitio, no un listado de mensajes. Es un
@@ -87,15 +91,18 @@ ejecutado y los bloques CONDICIONAL siguen sin resolver.
 
 ## Orden de ejecución
 
-0. **Retirar el `QueueInterceptor` global y la entidad `QueueTaskHistory`**
-   (ver arriba: es requisito, no opcional).
+0. ~~**Retirar el `QueueInterceptor` global y la entidad `QueueTaskHistory`**~~
+   **Hecho en la Fase 5** (20 dic 2026). Nada en la aplicación escribe ya en
+   `queue_task_history`.
 1. Restaurar el dump de producción en un espejo local (E6.1).
 2. `pnpm run db:probe` contra el espejo.
 3. Completar `restructure.draft.ts` con los nombres reales de las claves
    foráneas y resolver los tres bloques CONDICIONAL.
 4. Moverlo a `src/database/migrations/<timestamp>-Restructure.ts`.
 5. Generar y marcar la baseline (E6.3).
-6. **Aplicar el parche:** `git apply src/database/drafts/entities-snake-case.patch`
+6. **Regenerar y aplicar el parche.** El guardado ya no aplica (ver arriba);
+   comprobar primero con
+   `git apply --check src/database/drafts/entities-snake-case.patch`.
 7. Ensayar contra el espejo: `migration:run`, recuentos, `migration:revert`,
    `migration:run`, y el checklist completo del bloque H.
 8. Producción (E6.6): backup → parar la app → `migration:run` → desplegar.

@@ -78,7 +78,10 @@ describe('CleanupService', () => {
         },
         { provide: getRepositoryToken(Paquete), useValue: repositorioMock() },
         { provide: getRepositoryToken(Usuario), useValue: repositorioMock() },
-        { provide: getRepositoryToken(Mayoristas), useValue: repositorioMock() },
+        {
+          provide: getRepositoryToken(Mayoristas),
+          useValue: repositorioMock(),
+        },
         { provide: getRepositoryToken(Imagen), useValue: repositorioMock() },
       ],
     }).compile();

@@ -28,7 +28,6 @@ import { Destino } from '../entities/destino.entity';
 import { Imagen } from '../entities/imagen.entity';
 import { Mayoristas } from '../entities/mayoristas.entity';
 import { Contacto } from '../entities/contacto.entity';
-import { QueueTaskHistory } from '../entities/queue-task-history.entity';
 
 dotenv.config({
   path: [`.env.${process.env.NODE_ENV || 'development'}`, '.env.local', '.env'],
@@ -65,7 +64,6 @@ export const AppDataSource = new DataSource({
     Imagen,
     Mayoristas,
     Contacto,
-    QueueTaskHistory,
   ],
   migrations: [__dirname + '/migrations/*{.ts,.js}'],
 

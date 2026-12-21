@@ -9,6 +9,7 @@ import {
 } from '@nestjs/common';
 import { ContactoService } from '../application/contacto.service';
 import { ContactoDto } from './dto/contacto.dto';
+import { CachePublica } from '../../common/http-cache/politica-cache';
 import { AdminGuard } from '../../auth/guards/admin.guard';
 
 @Controller('contacto')
@@ -21,7 +22,11 @@ export class ContactoController {
   // guardaban la misma forma, pero cualquier cambio en una la habría roto en
   // silencio. La caché se queda en el caso de uso, que es quien sabe cuándo
   // invalidarla.
+  //
+  // Pública y sin identidad de por medio: la configuración de contacto del sitio
+  // es la misma para cualquiera. 300 s, los mismos que el `TTL_MS` del servicio.
   @Get()
+  @CachePublica(300)
   async get() {
     return this.service.get();
   }

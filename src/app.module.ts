@@ -5,13 +5,13 @@ import { CacheModule } from '@nestjs/cache-manager';
 import { LoggerModule } from 'nestjs-pino';
 import { construirConfigLogger } from './core/logger/logger.config';
 import { InfrastructureModule } from './infrastructure/infrastructure.module';
+import { ConcurrencyModule } from './common/concurrency/concurrency.module';
+import { CacheControlInterceptor } from './common/http-cache/cache-control.interceptor';
 import { HealthModule } from './core/health/health.module';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
 import { ThrottlerModule, ThrottlerGuard } from '@nestjs/throttler';
 import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
-import { QueueInterceptor } from './common/interceptors/queue.interceptor';
-import { QueueModule } from './common/queue.module';
 import { ScheduleModule } from '@nestjs/schedule';
 import { validarEnv } from './core/config/env.validation';
 import {
@@ -19,7 +19,6 @@ import {
   registrarEnvValidado,
   DatabaseConfig,
 } from './core/config';
-
 
 import { PaquetesModule } from './paquetes/paquetes.module';
 import { MayoristasModule } from './mayoristas/mayoristas.module';
@@ -39,6 +38,9 @@ import { PdfModule } from './pdf/pdf.module';
     LoggerModule.forRoot(
       construirConfigLogger(process.env.NODE_ENV === 'production'),
     ),
+    // Los topes de concurrencia de las tareas pesadas. Global, y antes de
+    // `InfrastructureModule` porque `CloudinaryService` inyecta uno de ellos.
+    ConcurrencyModule,
     // Enlaza los puertos de `shared/` con sus adaptadores. Global: va primero
     // para que cualquier módulo pueda inyectar StoragePort/MailerPort/CachePort.
     InfrastructureModule,
@@ -57,7 +59,8 @@ import { PdfModule } from './pdf/pdf.module';
       load: configuracionesRegistradas,
     }),
 
-    // Un único registro: antes estaba duplicado en CleanupModule y QueueModule.
+    // Un único registro: antes estaba duplicado en CleanupModule y en el
+    // QueueModule que la Fase 5 retiró.
     ScheduleModule.forRoot(),
 
     // Única instancia de caché del proyecto. Antes había seis registros
@@ -126,14 +129,16 @@ import { PdfModule } from './pdf/pdf.module';
     CleanupModule,
     AdminModule,
     ContactoModule,
-    QueueModule,
     PdfModule,
   ],
   controllers: [AppController],
   providers: [
     AppService,
     { provide: APP_GUARD, useClass: ThrottlerGuard },
-    { provide: APP_INTERCEPTOR, useClass: QueueInterceptor },
+    // Pone `Cache-Control` en todo. El defecto es `no-store` y cachear se pide
+    // ruta a ruta: ver `politica-cache.ts` para por qué en ese orden y no al
+    // revés.
+    { provide: APP_INTERCEPTOR, useClass: CacheControlInterceptor },
   ],
 })
-export class AppModule { }
+export class AppModule {}

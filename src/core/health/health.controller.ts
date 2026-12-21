@@ -9,7 +9,6 @@ import {
 } from '@nestjs/terminus';
 import { SkipThrottle } from '@nestjs/throttler';
 import { MailerPort } from '@shared/ports/mailer.port';
-import { SkipQueue } from '../../common/decorators/skip-queue.decorator';
 
 /**
  * Health checks.
@@ -32,11 +31,7 @@ import { SkipQueue } from '../../common/decorators/skip-queue.decorator';
 // `@SkipThrottle` es imprescindible, no cosmético: un orquestador consulta
 // estos endpoints cada pocos segundos y acabaría recibiendo 429, con lo que
 // interpretaría que la instancia está caída y la reiniciaría en bucle.
-//
-// `@SkipQueue` evita que un health check espere detrás de una exportación de
-// Excel en la cola global y acabe expirando.
 @SkipThrottle()
-@SkipQueue()
 @Controller('health')
 export class HealthController {
   constructor(

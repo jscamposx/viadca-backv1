@@ -50,11 +50,23 @@ export class UpdatePaqueteDto {
   readonly origen_lng?: number;
 
   @IsOptional()
-  @IsDateString({}, { message: 'La fecha de inicio debe ser una fecha válida en formato YYYY-MM-DD' })
+  @IsDateString(
+    {},
+    {
+      message:
+        'La fecha de inicio debe ser una fecha válida en formato YYYY-MM-DD',
+    },
+  )
   readonly fecha_inicio?: string;
 
   @IsOptional()
-  @IsDateString({}, { message: 'La fecha de fin debe ser una fecha válida en formato YYYY-MM-DD' })
+  @IsDateString(
+    {},
+    {
+      message:
+        'La fecha de fin debe ser una fecha válida en formato YYYY-MM-DD',
+    },
+  )
   readonly fecha_fin?: string;
 
   @IsOptional()
