@@ -72,13 +72,20 @@ describe('Topes de los listados', () => {
         where: () => qb,
         andWhere: () => qb,
         orderBy: () => qb,
+        addOrderBy: () => qb,
         skip: () => qb,
         take: () => qb,
+        offset: () => qb,
+        limit: () => qb,
         select: () => qb,
         addSelect: () => qb,
         groupBy: () => qb,
         getMany: async () => [],
-        getRawMany: async () => [],
+        // El listado pide primero los ids de la página y solo después sus
+        // datos. Aquí se devuelve uno para que la segunda consulta llegue a
+        // lanzarse: con la lista vacía el servicio corta antes y estas pruebas
+        // dejarían de cubrir el camino que les importa, el del tope.
+        getRawMany: async () => [{ id: 'id-de-prueba' }],
       };
       const repo = { createQueryBuilder: () => qb };
       return new ListadoPaquetesService(repo as never);

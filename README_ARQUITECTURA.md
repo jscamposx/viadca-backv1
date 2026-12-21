@@ -22,6 +22,7 @@ Este documento presenta un **diagnóstico técnico basado en evidencia directa d
    - [2.3 Problemas de escalabilidad y resiliencia](#23-problemas-de-escalabilidad-y-resiliencia)
    - [2.4 Seguridad, calidad y brechas con la documentación](#24-seguridad-calidad-y-brechas-con-la-documentación)
    - [2.5 Mapa actual de acoplamiento](#25-mapa-actual-de-acoplamiento)
+   - [2.6 Complejidad de las consultas](#26-complejidad-de-las-consultas)
 3. [Arquitectura objetivo propuesta](#3-arquitectura-objetivo-propuesta)
    - [3.1 Por qué Modular Monolith + Clean Architecture](#31-por-qué-modular-monolith--clean-architecture)
    - [3.2 Capas y Regla de Dependencia](#32-capas-y-regla-de-dependencia)
@@ -261,6 +262,133 @@ flowchart LR
     CLN --> CLD
     CLN --> ENT
 ```
+
+### 2.6 Complejidad de las consultas
+
+**Medido contra una base de datos real**: MySQL 8.0.46 local, 20.000 paquetes,
+160.000 imágenes, 60.000 destinos, 1.000 hoteles. Las cifras salen de ejecutar
+los servicios de verdad —no SQL escrito a mano que se les parezca— con
+`relationLoadStrategy` por defecto y el logger de TypeORM contando consultas.
+
+Esto importa porque **tres de las conclusiones que se sacaron leyendo el código
+resultaron falsas**, y solo se cayeron al cronometrarlas. Están anotadas abajo.
+
+#### Lo que se arregló: el listado paginado, 57 veces más rápido
+
+| | antes | después |
+| --- | --- | --- |
+| `findAllPaginated` (página 1, 6 filas) | **1.715 ms** | **30 ms** |
+
+Dos causas, las dos de forma de consulta, ninguna de índices.
+
+**1. El `COUNT` se hacía sobre la unión de las colecciones.** Para devolver un
+único número, la consulta unía `imagenes` y `mayoristas` y luego aplicaba
+`COUNT(DISTINCT p.id)`. Ocho imágenes por paquete son ocho veces más filas
+intermedias que recorrer para llegar al mismo total: **839 ms con los `join`,
+4 ms sin ellos**. Ninguna entrada de `FILTROS_PERMITIDOS` ni la búsqueda general
+mira `imagenes`, así que esa unión nunca hizo falta para contar; `mayoristas` sí
+puede hacer falta, y ahora se une solo cuando algún filtro la usa. La decisión se
+deriva de la propia lista blanca, para que un filtro nuevo sobre `mayoristas.*`
+la recoja sin que nadie se acuerde de tocar esto.
+
+**2. `skip`/`take` sobre un `leftJoin` de colecciones materializa la unión
+entera.** TypeORM no puede paginar en la consulta principal —una fila por imagen
+daría seis imágenes, no seis paquetes—, así que arma una tabla derivada con
+**toda** la unión y le aplica `DISTINCT … LIMIT 6` encima: unas 160.000 filas,
+`contenido` (`mediumtext`) incluido, para quedarse con seis ids. Ahora se piden
+primero los ids de la página, sin unir ninguna colección, y después sus datos
+acotados con `IN`.
+
+Verificado comparando la salida de 14 combinaciones de filtros, orden, búsqueda y
+paginación contra el código original: **idéntica en las 14**, campo por campo.
+
+#### Dos fallos de corrección que esto destapó
+
+**La búsqueda general no llevaba paréntesis.** La cláusula era una cadena con
+`OR` sueltos, y como `AND` liga más fuerte, lo que MySQL leía era
+`(eliminado_en IS NULL AND titulo LIKE x) OR codigo_url LIKE x OR …`. No colaba
+paquetes borrados de milagro: `eliminadoEn` es `@DeleteDateColumn`, así que
+TypeORM añade por su cuenta un `AND (eliminado_en IS NULL)` ya entre paréntesis,
+y **ese** era el que sostenía el filtro; el `.where()` del servicio quedaba
+absorbido por el `OR` y no pintaba nada. Se comprobó marcando un paquete como
+borrado y buscándolo por su `codigo_url`: no aparece. Pero es una trampa —
+cualquier condición añadida después cae dentro del `OR` y deja de aplicarse, que
+es exactamente lo que pasó al paginar por ids: el `IN (…)` se ató solo a la última
+rama y la página devolvió 100 filas en vez de 10. Ahora va en `Brackets`.
+
+**La paginación no desempataba.** Con dos filas del mismo precio o título, el
+reparto entre páginas cambiaba de una consulta a otra: una fila podía salir dos
+veces y otra ninguna. TypeORM añadía un `, p_id ASC` en su subconsulta de ids;
+al pedir los ids a mano hay que ponerlo a mano. Se detectó porque la salida
+difería del original justo en el caso de orden por precio, donde todas las filas
+sembradas empatan.
+
+#### Los índices no estaban justificados
+
+El diagnóstico de partida se confirmó —`grep -rn "@Index" src` no devuelve nada,
+y la base solo tiene lo que MySQL crea sola: claves primarias, `unique` y claves
+foráneas—, pero **la conclusión que se sacó de él era falsa**.
+
+Se crearon los cuatro índices que la lectura señalaba
+(`eliminado_en, activo, es_publico, creado_en`, y los `(paquete_id, orden)`) y se
+midió con ellos y sin ellos, antes y después de arreglar las consultas:
+
+| | con índices | sin índices |
+| --- | --- | --- |
+| listado paginado, 14 casos | 9–271 ms | 9–271 ms |
+
+**Ninguna diferencia medible.** El `EXPLAIN` confirma por qué: el filtro de este
+listado es `eliminado_en IS NULL`, que casa con 18.000 de 20.000 filas. Un índice
+no selectivo no ahorra nada, y recorrer la tabla entera *es* el plan correcto.
+Antes de arreglar las consultas tampoco ayudaban, por otra razón: el coste no
+estaba en encontrar las filas sino en el producto cartesiano de después.
+
+Así que **no se añade ninguna migración de índices**. Cuando el catálogo crezca o
+aparezcan filtros selectivos de verdad, la medición hay que repetirla; los
+scripts para sembrar y medir están descritos aquí y se rehacen en una tarde.
+
+> **Lo que sí quedó anotado para la Fase 1.** `imagenes.paquete_id`,
+> `imagenes.hotel_id`, `destinos.paquete_id` e `itinerario.paquete_id` son
+> `varchar(255)` —1.020 octetos— mientras las claves a las que apuntan son
+> `varchar(36)`, 144. Siete veces más anchas, en los índices del `join` más
+> transitado del esquema. Es un cambio de tipo de columna, así que pertenece a la
+> migración de la Fase 1, que ya toca estas tablas. No se midió su efecto por
+> separado.
+
+#### Las otras tres consultas
+
+| Consulta | Antes | Ahora | Qué se hizo |
+| --- | --- | --- | --- |
+| `getPaquetesStats` | 3 consultas encadenadas | **16 ms**, 2 en paralelo | `inactivos` es `total − activos` por definición: su consulta no aportaba ningún dato. Las dos que quedan no dependen una de otra, así que van con `Promise.all`. |
+| `findAllCustomHotelsFull` | catálogo entero, filtrado en JavaScript | **159 ms**, 500 filas | El `isCustom` se comprobaba después, en un bucle, así que MySQL mandaba todos los paquetes para tirar casi todos. Ahora el filtro va en el `WHERE`, por ruta de propiedad (`hotel: { isCustom: true }`) y no por nombre de columna, para que sobreviva al renombrado de la Fase 1. |
+| `findAllPublicSimple` | 2.927 ms | **2.771 ms** | Sin arreglar. Ver abajo. |
+
+#### `findAllPublicSimple`: el que queda, y por qué no se tocó
+
+Es el endpoint público más transitado y el único que sigue caro. Une `imagenes` y
+`destinos` a la vez, y unir **dos** colecciones multiplica: 7.791 paquetes × 8
+imágenes × 3 destinos = **186.984 filas** para devolver 7.791 registros.
+
+Se probaron las tres salidas que la lectura del código sugería. **Las tres
+fallaron**, y esto es lo que justifica haber montado la base de datos:
+
+| Intento | Resultado |
+| --- | --- |
+| Pedir solo las columnas que el DTO usa | 1.362 → 1.042 ms. Solo un 23%: el coste son las filas, no las columnas. |
+| Traer solo la primera imagen con `ROW_NUMBER() OVER (PARTITION BY …)` | 1.357 ms, **igual de lento** pese a devolver 24 veces menos filas. |
+| `relationLoadStrategy: 'query'` de TypeORM, una consulta por relación | **Más de 300 segundos.** Abortado por tiempo de espera. |
+
+La consulta base, en cambio, tarda 29 ms: traer los ids que cumplen el filtro es
+barato. Todo el coste está en el transporte de las colecciones.
+
+Lo que de verdad lo arregla no es SQL: **este endpoint no pagina**. No acepta
+parámetros y devuelve el catálogo activo completo, 7.791 registros, a cualquiera
+sin autenticar. Eso es un cambio de contrato de la API —rompe al frontend— y no
+cabe en un commit de optimización de consultas. Queda propuesto, con estas cifras
+detrás, no decidido.
+
+> La caché HTTP de la Fase 5 (`@CachePublica(300)`) tapa el caso medio, pero no
+> este: la primera petición después de cada expiración sigue pagando los 2,7 s.
 
 ---
 

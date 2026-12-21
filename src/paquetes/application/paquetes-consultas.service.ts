@@ -1,6 +1,6 @@
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { FindOptionsWhere, IsNull, Repository } from 'typeorm';
 import { Paquete } from '../entidades/paquete.entity';
 import { Hotel } from '../../entities/hotel.entity';
 
@@ -90,22 +90,46 @@ export class PaquetesConsultasService {
     return paquete;
   }
 
+  /**
+   * Tres recuentos encadenados pasan a dos en paralelo.
+   *
+   * Eran tres `await` seguidos, o sea **tres viajes de ida y vuelta a MySQL en
+   * serie** para tres números. Dos cosas estaban de más:
+   *
+   *  - `inactivos` es `total - activos` por definición, así que su consulta no
+   *    aportaba ningún dato nuevo. Se calcula y ya.
+   *  - Los dos que quedan no dependen uno del otro, así que no hay razón para
+   *    encadenarlos: con `Promise.all` el coste en latencia pasa de tres viajes
+   *    a uno.
+   *
+   * **Lo que esto no arregla.** Cada `count` sigue siendo un recorrido completo
+   * de `paquetes`, porque no hay índice sobre `eliminado_en` ni sobre `activo`
+   * (el esquema no declara **ningún** índice). Pasar de tres recorridos a dos
+   * mejora, pero el coste sigue creciendo con la tabla: eso solo lo arregla un
+   * índice, y los índices necesitan una migración.
+   *
+   * Tampoco se ha sustituido por una sola consulta agregada
+   * (`COUNT(*)` y `SUM(activo)` juntos), que sería un único viaje: exige SQL
+   * crudo en el `select`, donde TypeORM no traduce nombres de propiedad a
+   * columnas, y sin una base de datos contra la que ejecutarlo no se puede
+   * comprobar que el SQL salga bien. No se deja escrito a ciegas algo que no se
+   * puede verificar.
+   */
   async getPaquetesStats() {
-    const total = await this.paqueteRepository.count({
-      where: { eliminadoEn: null } as any,
-    });
-    const activos = await this.paqueteRepository.count({
-      where: { eliminadoEn: null, activo: true } as any,
-    });
-    const inactivos = await this.paqueteRepository.count({
-      where: { eliminadoEn: null, activo: false } as any,
-    });
+    const [total, activos] = await Promise.all([
+      this.paqueteRepository.count({
+        where: { eliminadoEn: IsNull() },
+      }),
+      this.paqueteRepository.count({
+        where: { eliminadoEn: IsNull(), activo: true },
+      }),
+    ]);
 
     return {
       total,
       paquetes: total,
       activos,
-      inactivos,
+      inactivos: total - activos,
     };
   }
 
@@ -120,9 +144,30 @@ export class PaquetesConsultasService {
       primera_imagen?: string | null;
     }>
   > {
+    // El filtro por hotel personalizado va en la consulta, no en el bucle.
+    //
+    // Antes se pedían **todos** los paquetes no eliminados, cada uno con su
+    // hotel y con las imágenes de ese hotel, y el `isCustom` se comprobaba
+    // después en JavaScript. Como los hoteles personalizados son una minoría,
+    // MySQL mandaba el catálogo entero —con `contenido`, que es `mediumtext`,
+    // por cada imagen— para que el bucle tirase casi todo.
+    //
+    // Se filtra por la propiedad (`hotel: { isCustom: true }`) y no con SQL a
+    // mano a propósito: hoy la columna se llama literalmente `isCustom`, y el
+    // parche de la Fase 1 la renombra a `is_custom`. Escribiendo el nombre de
+    // columna, esto se rompería el día de esa migración; con la ruta de
+    // propiedad, TypeORM lo traduce en ambos casos.
+    //
+    // El `where` sobre la relación también la vuelve obligatoria, así que los
+    // paquetes sin hotel dejan de viajar. La comprobación de `isCustom` se
+    // conserva en el bucle: es barata y, si alguien toca este `where`, el
+    // resultado sigue siendo correcto en vez de colarse hoteles normales.
     const paquetes = await this.paqueteRepository.find({
       relations: ['hotel', 'hotel.imagenes'],
-      where: { eliminadoEn: null } as any,
+      where: {
+        eliminadoEn: IsNull(),
+        hotel: { isCustom: true },
+      } as FindOptionsWhere<Paquete>,
       order: { creadoEn: 'DESC' },
     });
 
@@ -146,7 +191,7 @@ export class PaquetesConsultasService {
               ? p.hotel.imagenes[0]
               : null;
           result.push({
-            hotel: p.hotel as Hotel,
+            hotel: p.hotel,
             paquete: {
               id: p.id,
               codigoUrl: p.codigoUrl,
