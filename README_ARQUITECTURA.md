@@ -1518,33 +1518,68 @@ Nest de verdad y leen las cabeceras por HTTP con supertest):
 | Poner la cabecera conservadora *después* del handler | 10 |
 | Dejar pasar los métodos mutadores | 5 |
 
-#### Un agujero de autorización que esto destapó, y que **no** arreglé
+#### Un agujero de autorización que esto destapó, y que ya está cerrado
 
-Al clasificar las rutas para decidir la política salió esto: **ocho rutas `GET`
-de administración no llevan ningún guard**.
+Al clasificar las rutas para decidir la política salió esto: **diez rutas `GET`
+de administración no llevaban ningún guard** —ocho de listado y consulta, más las
+dos exportaciones—.
 
 ```
-GET /admin/paquetes              GET /admin/mayoristas
-GET /admin/paquetes/:id          GET /admin/mayoristas/:id
-GET /admin/paquetes/deleted/list GET /admin/mayoristas/deleted/list
+GET /admin/paquetes                GET /admin/mayoristas
+GET /admin/paquetes/:id            GET /admin/mayoristas/:id
+GET /admin/paquetes/deleted/list   GET /admin/mayoristas/deleted/list
 GET /admin/paquetes/stats/overview GET /admin/mayoristas/stats/overview
+GET /admin/paquetes/excel/:id
+GET /admin/paquetes/pdf/:id
 ```
 
-No hay `@UseGuards` en el método, **ni en la clase**, y el único guard global es
-`ThrottlerGuard`. `findAll` devuelve el listado completo —privados incluidos— y
-`findOne` devuelve además `usuariosAutorizadosIds`. Las exportaciones
-`GET excel/:id` y `GET pdf/:id` están igual.
+No había `@UseGuards` en el método, **ni en la clase**, y el único guard global
+es `ThrottlerGuard`, que solo limita el ritmo. `findAll` devolvía el listado
+completo —privados incluidos— y `findOne` devolvía además
+`usuariosAutorizadosIds`; las dos exportaciones entregaban documentos con precios
+a quien pidiera la URL.
 
 **No lo introdujo este refactor:** comprobado contra `git archive main`, en
-`main` están exactamente igual de abiertas. Y no lo arreglo aquí porque añadir
-`AdminGuard` cambia el contrato HTTP de ocho rutas y puede romper al frontend de
-administración si hoy se apoya en que están abiertas: es una decisión que no me
-corresponde tomar de paso, en un commit sobre cabeceras de caché.
+`main` estaban exactamente igual de abiertas (el controlador de mayoristas vivía
+entonces en `src/mayoristas/mayoristas.controller.ts`, con las mismas cuatro
+rutas sin guard).
 
-Lo que sí hice es **que la capa de caché no lo empeore**: esas rutas se quedan en
-`no-store`, porque cachearlas convertiría una fuga en una fuga servida por
-terceros. Y hay una prueba —`admin/paquetes … NO declara política`— puesta ahí
-para que nadie les ponga una política «de paso» mientras el agujero siga abierto.
+**Cómo se cerró** —en la rama `fix/cierra-rutas-admin-sin-guard`, aparte de la
+Fase 5, porque cambia un contrato HTTP y no es trabajo de caché—:
+`@UseGuards(AdminGuard)` **a nivel de clase** sobre `PaquetesController`
+(`admin/paquetes`) y `MayoristasController` (`admin/mayoristas`), y fuera los
+doce decoradores sueltos que lo repetían método a método. Puesto en la clase, una
+ruta nueva nace cerrada en lugar de nacer abierta y depender de que alguien se
+acuerde del decorador, que es exactamente cómo se abrió este agujero. Ninguna de
+las dos clases tiene rutas que deban seguir siendo públicas: el catálogo anónimo
+vive en `PaquetesPublicController`, que es otra clase y no se tocó.
+
+**Verificado por mutación**, con 40 pruebas que levantan un Nest de verdad
+(`test/admin-guard.e2e.spec.ts`) con los controladores reales, el `AdminGuard`
+real y un `TokenService` falso, sin base de datos. Cada una de las diez rutas se
+pide cuatro veces: sin credenciales (401), con un token inventado (401), con
+token válido de rol `usuario` (403) y con token de administrador (200 — esto
+último para que un guard que rechazara siempre no pasara por bueno).
+
+| Mutación | Pruebas que fallan |
+| --- | --- |
+| Quitar el guard de clase de `PaquetesController` | 18 |
+| Quitar el guard de clase de `MayoristasController` | 12 |
+| Que `AdminGuard` deje de mirar el rol | 10 |
+
+**Riesgo que queda, y que no se pudo comprobar desde aquí:** si el frontend de
+administración hoy pide estas rutas **sin** mandar la cookie `access_token` ni la
+cabecera `Authorization: Bearer`, dejará de funcionar en cuanto esto se
+despliegue. No hay acceso al repositorio del frontend desde este repo, así que no
+está verificado: lo único que consta por escrito es que
+`README_EXPORTACION.md` ya pedía «confirmar previamente con el frontend» ese
+mismo punto para `excel/:id` y `pdf/:id`, y esa confirmación no está registrada en
+ningún sitio. Queda como comprobación pendiente antes de desplegar, no como algo
+resuelto.
+
+La capa de caché, por su parte, sigue dejando esas rutas en `no-store`, y la
+prueba —`admin/paquetes … NO declara política`— se conserva: una ruta de
+administración autenticada tampoco debería cachearse en intermediarios.
 
 **Criterio de éxito:** un pico de exportaciones no bloquea `login` ni las
 consultas de lectura (**parcial**: acotado, no eliminado — ver arriba); el cron
