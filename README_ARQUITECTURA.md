@@ -1617,9 +1617,8 @@ de la Fase 3, con dos puertos: `ResenasGooglePort` y `ResenasRepositoryPort`.
 
 1. **Google Cloud:** habilitar la **Places API (New)** y crear una clave
    restringida a esa API. El módulo gasta una llamada al mes; hay 1 000 gratis.
-2. **Migración, antes de desplegar.** Fusionar en `main` ya despliega, así que va
-   antes de fusionar. Con las variables `DB_*` de producción en el entorno, que
-   mandan sobre `.env`:
+2. **Migración, antes de desplegar.** Con las variables `DB_*` de producción en el
+   entorno, que mandan sobre `.env`:
 
    ```bash
    pnpm run migration:run
