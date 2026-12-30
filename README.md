@@ -420,6 +420,7 @@ pnpm run start:prod
 
 * Cookies seguras en producción.
 * `trust proxy` recomendado con Nginx.
+* Migraciones recomendadas para TypeORM.
 * Ejecutar `pnpm run migration:run` **antes** de desplegar: la aplicación no
   migra al arrancar.
 
