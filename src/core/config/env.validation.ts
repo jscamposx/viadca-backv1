@@ -60,6 +60,11 @@ const esquemaBase = z.object({
   SMTP_FROM_NAME: z.string().optional(),
   SMTP_FROM_EMAIL: z.string().optional(),
 
+  // Reseñas de Google. Opcionales también en producción: sin ellas no se
+  // sincroniza, pero el resto de la aplicación no depende de esto y arranca.
+  GOOGLE_PLACES_API_KEY: z.string().trim().optional(),
+  GOOGLE_PLACE_ID: z.string().trim().optional(),
+
   // Limpieza programada
   CLEANUP_RETENTION_DAYS: z.coerce.number().int().positive().default(14),
   CLEANUP_HOUR: z.coerce.number().int().min(0).max(23).default(2),
