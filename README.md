@@ -74,7 +74,7 @@ Backend central para gestión de una plataforma de viajes, incluyendo:
 ### 🛡️ Características transversales
 
 * DTOs con `class-validator` + `class-transformer`.
-* CORS con whitelist de orígenes (`FRONTEND_URL`), cookies HttpOnly, `trust proxy`.
+* CORS con whitelist de orígenes (`FRONTEND_URL`), cookies HttpOnly.
 * Rate limiting global y por endpoint.
 * Cache Manager con TTL configurable (en **milisegundos**).
 * Compresión HTTP y límite de payload de 2 MB.
@@ -131,6 +131,7 @@ PORT=3000
 NODE_ENV=development|production
 FRONTEND_URL=https://tu-frontend.com
 COOKIE_DOMAIN=.tudominio.com
+CLIENT_IP_HEADER=do-connecting-ip   # Cabecera con la IP real del cliente
 ```
 
 ### 🗄️ Base de datos
@@ -338,7 +339,7 @@ Configuración pública.
 
 * Cache Manager global, una única instancia (TTL por defecto 5 min).
   Ojo: en `@nestjs/cache-manager` v3 el TTL se expresa en **milisegundos**.
-* Rate limiting global (60 req/min, 20 req/10s).
+* Rate limiting por cliente y ruta: 60 req/min, salvo las rutas que declaran otro.
 * Auth sensible limitado a 5 req/min.
 
 ---
@@ -393,7 +394,10 @@ pnpm run start:prod
 ```
 
 * Cookies seguras en producción.
-* `trust proxy` recomendado con Nginx.
+* Fuera de DigitalOcean App Platform, poner en `CLIENT_IP_HEADER` la cabecera en la
+  que el proxy escribe la IP del cliente. Con Nginx, `x-real-ip` y
+  `proxy_set_header X-Real-IP $remote_addr;`. Si no, el límite de peticiones se
+  puede saltar y cuenta a todos los visitantes como uno.
 * Migraciones recomendadas para TypeORM.
 
 ---

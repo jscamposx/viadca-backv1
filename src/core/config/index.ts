@@ -48,6 +48,7 @@ export const appConfig = registerAs('app', () => {
     primaryOrigin: allowedOrigins[0],
     frontendUrl: env.FRONTEND_URL,
     cookieDomain: env.COOKIE_DOMAIN,
+    clientIpHeader: env.CLIENT_IP_HEADER,
   };
 });
 

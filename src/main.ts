@@ -56,8 +56,6 @@ async function bootstrap() {
   app.use(json({ limit: '2mb' }));
   app.use(urlencoded({ limit: '2mb', extended: true }));
 
-  app.getHttpAdapter().getInstance().set('trust proxy', true);
-
   const allowedOrigins = appConfig.allowedOrigins;
 
   // Whitelist explícita. Antes era `origin: true`, que reflejaba cualquier
