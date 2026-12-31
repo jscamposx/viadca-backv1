@@ -45,6 +45,10 @@ const esquemaBase = z.object({
   FRONTEND_URL: z.string().optional(),
   COOKIE_DOMAIN: z.string().optional(),
 
+  // La cabecera en la que la plataforma pone la IP del cliente. Por defecto, la
+  // de DigitalOcean App Platform. En minúsculas, como las entrega Node.
+  CLIENT_IP_HEADER: z.string().trim().toLowerCase().default('do-connecting-ip'),
+
   // Cloudinary
   CLOUDINARY_CLOUD_NAME: z.string().optional(),
   CLOUDINARY_API_KEY: z.string().optional(),

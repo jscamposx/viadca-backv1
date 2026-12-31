@@ -6,12 +6,12 @@ import { LoggerModule } from 'nestjs-pino';
 import { construirConfigLogger } from './core/logger/logger.config';
 import { InfrastructureModule } from './infrastructure/infrastructure.module';
 import { ConcurrencyModule } from './common/concurrency/concurrency.module';
+import { LimitePeticionesModule } from './common/limite-peticiones/limite-peticiones.module';
 import { CacheControlInterceptor } from './common/http-cache/cache-control.interceptor';
 import { HealthModule } from './core/health/health.module';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
-import { ThrottlerModule, ThrottlerGuard } from '@nestjs/throttler';
-import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
+import { APP_INTERCEPTOR } from '@nestjs/core';
 import { ScheduleModule } from '@nestjs/schedule';
 import { validarEnv } from './core/config/env.validation';
 import {
@@ -80,16 +80,7 @@ import { PdfModule } from './pdf/pdf.module';
       // número de entradas está acotado por diseño.
     }),
 
-    ThrottlerModule.forRoot([
-      {
-        ttl: 60_000, // 60s ventana
-        limit: 60, // 60 req/min por IP
-      },
-      {
-        ttl: 10_000, // 10s ventana corta
-        limit: 20, // ráfagas cortas
-      },
-    ]),
+    LimitePeticionesModule,
 
     TypeOrmModule.forRootAsync({
       imports: [ConfigModule],
@@ -134,7 +125,6 @@ import { PdfModule } from './pdf/pdf.module';
   controllers: [AppController],
   providers: [
     AppService,
-    { provide: APP_GUARD, useClass: ThrottlerGuard },
     // Pone `Cache-Control` en todo. El defecto es `no-store` y cachear se pide
     // ruta a ruta: ver `politica-cache.ts` para por qué en ese orden y no al
     // revés.
