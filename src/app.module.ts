@@ -30,6 +30,7 @@ import { CleanupModule } from './common/cleanup.module';
 import { AdminModule } from './admin/admin.module';
 import { ContactoModule } from './contacto/contacto.module';
 import { PdfModule } from './pdf/pdf.module';
+import { ResenasModule } from './resenas/resenas.module';
 
 @Module({
   imports: [
@@ -75,9 +76,10 @@ import { PdfModule } from './pdf/pdf.module';
       // Nota: `max` NO existe en cache-manager v7 (el tipo lo acepta porque
       // CacheOptions incluye `Record<string, any>`, y luego se descarta). Para
       // acotar entradas habría que pasar un store Keyv con `lruSize`. Aquí no
-      // hace falta: todas las claves son fijas (`paquetes:publico:simple`,
-      // `contacto`, `admin:cleanup:stats` y las rutas de stats), así que el
-      // número de entradas está acotado por diseño.
+      // hace falta: las claves son fijas (`paquetes:publico:simple`,
+      // `contacto`, `admin:cleanup:stats` y las rutas de stats), y las de
+      // reseñas, una por página, las limita `ResenasService`. El número de
+      // entradas está acotado por diseño.
     }),
 
     ThrottlerModule.forRoot([
@@ -130,6 +132,7 @@ import { PdfModule } from './pdf/pdf.module';
     AdminModule,
     ContactoModule,
     PdfModule,
+    ResenasModule,
   ],
   controllers: [AppController],
   providers: [

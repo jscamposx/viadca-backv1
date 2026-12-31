@@ -59,6 +59,13 @@ Backend central para gestión de una plataforma de viajes, incluyendo:
 
 * Caché para respuestas instantáneas.
 
+### ⭐ **Reseñas de Google**
+
+* Se sincronizan una vez al mes y se acumulan en la base de datos.
+* Opcional: sin credenciales de Google, el resto funciona igual.
+* **Antes de activarlas**, leer el aviso sobre los términos de Google en
+  [`README_ARQUITECTURA.md`](README_ARQUITECTURA.md#8-reseñas-de-google).
+
 ### 🖼️ **Subidas de imágenes**
 
 * Endpoints admin para subir/borrar imágenes en Cloudinary.
@@ -200,6 +207,13 @@ SMTP_FROM_NAME=Viadca
 SMTP_FROM_EMAIL=no-reply@tudominio.com
 ```
 
+### ⭐ Reseñas de Google (opcional)
+
+```
+GOOGLE_PLACES_API_KEY=clave_con_la_Places_API_New_habilitada
+GOOGLE_PLACE_ID=ChIJ...
+```
+
 ### 🧹 Limpieza automática
 
 ```
@@ -237,6 +251,8 @@ src/
 
   contacto/               # Datos públicos con caché
 
+  resenas/                # Reseñas de Google: sincronización mensual y listado
+
   cloudinary/             # Subidas y borrado de imágenes
 
   excel/                  # Generación de Excel (ExcelJS)
@@ -261,6 +277,9 @@ pnpm run format       # Prettier
 pnpm run test         # Unit tests
 pnpm run test:e2e     # e2e tests
 pnpm run test:cov     # Cobertura
+
+pnpm run migration:run     # Aplica las migraciones pendientes
+pnpm run migration:revert  # Deshace la última
 ```
 
 ---
@@ -297,6 +316,11 @@ CRUD + KPIs con caché.
 
 Configuración pública.
 
+### ⭐ Reseñas de Google
+
+* `GET /resenas`
+* `POST /admin/resenas/sincronizar`
+
 ### ☁️ Subidas (Cloudinary)
 
 * Subir/borrar imágenes individuales o múltiples.
@@ -328,9 +352,11 @@ Configuración pública.
   defecto.
 * El administrador se crea con `pnpm run seed:admin` desde variables de entorno;
   no hay credenciales fijas en el código.
-* `synchronize` desactivado. **Pendiente:** todavía no existen migraciones
-  versionadas; el esquema actual proviene de un `synchronize` anterior. La
-  infraestructura de migraciones es el bloque E del backlog de Fase 0.
+* `synchronize` desactivado: los cambios de esquema van en
+  `src/database/migrations`. **Pendiente:** solo está ahí lo añadido desde
+  diciembre de 2026 (las tablas `google_*`); el resto proviene de un
+  `synchronize` anterior y su migración inicial es el bloque E del backlog de
+  Fase 0.
 
 ---
 
@@ -395,6 +421,8 @@ pnpm run start:prod
 * Cookies seguras en producción.
 * `trust proxy` recomendado con Nginx.
 * Migraciones recomendadas para TypeORM.
+* Ejecutar `pnpm run migration:run` **antes** de desplegar: la aplicación no
+  migra al arrancar.
 
 ---
 

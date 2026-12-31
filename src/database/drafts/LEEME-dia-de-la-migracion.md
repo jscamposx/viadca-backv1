@@ -99,7 +99,9 @@ ejecutado y los bloques CONDICIONAL siguen sin resolver.
 3. Completar `restructure.draft.ts` con los nombres reales de las claves
    foráneas y resolver los tres bloques CONDICIONAL.
 4. Moverlo a `src/database/migrations/<timestamp>-Restructure.ts`.
-5. Generar y marcar la baseline (E6.3).
+5. Generar y marcar la baseline (E6.3). **Sin las tablas `google_*`**: ya las
+   crea `1797964795612-CreaResenasGoogle.ts`, y con las dos cosas una base nueva
+   fallaría porque la tabla ya existe.
 6. **Regenerar y aplicar el parche.** El guardado ya no aplica (ver arriba);
    comprobar primero con
    `git apply --check src/database/drafts/entities-snake-case.patch`.

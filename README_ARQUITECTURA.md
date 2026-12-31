@@ -51,6 +51,7 @@ Este documento presenta un **diagnóstico técnico basado en evidencia directa d
    - [Fase 4 — Descomposición del core](#fase-4--descomposición-del-core)
    - [Fase 5 — Concurrencia y recursos](#fase-5--concurrencia-y-recursos)
 7. [Herramientas y librerías recomendadas](#7-herramientas-y-librerías-recomendadas)
+8. [Reseñas de Google](#8-reseñas-de-google)
 
 ---
 
@@ -1344,7 +1345,7 @@ leerlo.
 | --- | --- |
 | Acotar listados grandes | ✅ `limit` tope 100, `noPagination` tope 1000. Se comprueba entre contar y traer: el conteo ya está hecho, así que no cuesta una consulta extra, y corta antes de cargar las filas en memoria, que es justo lo que se quería impedir. |
 | Retirar el `QueueInterceptor` global | ✅ Retirado entero, con su servicio, su módulo, su entidad y los cinco endpoints de `/admin/queue`. Sustituido por un limitador propio en las tareas pesadas. |
-| `Cache-Control` | ✅ Interceptor global con el defecto en `no-store` y tres rutas que optan por cachear. |
+| `Cache-Control` | ✅ Interceptor global con el defecto en `no-store` y cuatro rutas que optan por cachear. |
 
 #### Lo que la cola hacía de verdad, que no era lo que esta tabla decía
 
@@ -1442,6 +1443,7 @@ solo deja de ahorrar trabajo.
 | --- | --- | --- |
 | `GET /paquetes/listado` | `public, max-age=300` | No mira la identidad: su respuesta es idéntica para todo el mundo. Los 300 s son los mismos 5 min de su caché en memoria, para que las dos capas caduquen a la vez. |
 | `GET /contacto` | `public, max-age=300` | Configuración del sitio, igual para cualquiera. Mismo TTL que el servicio. |
+| `GET /resenas` | `public, max-age=3600` | Igual para cualquiera, y solo cambia una vez al mes ([sección 8](#8-reseñas-de-google)). |
 | `GET /paquetes/:codigoUrl` | `private, max-age=60, must-revalidate` + `Vary` | **Su cuerpo depende de quién pregunta.** |
 | Todo lo demás | `no-store` | Incluidas las exportaciones y las rutas de administración. |
 
@@ -1583,3 +1585,142 @@ aplazada. Dos restricciones:
 | Compilación rápida *(opcional)* | `@swc/cli` + `@swc/core` | Ya instalados; mover a `devDependencies` y activar en `nest-cli.json` (vigilar RAM de `typeCheck`) |
 
 > Gracias al uso de `CachePort` y `TaskQueuePort`, el sistema funciona hoy con **cero costo adicional en infraestructura** (Node.js + MySQL 8), pero deja abierta la puerta para conectar adaptadores externos en el futuro sin modificar el dominio ni los casos de uso.
+
+---
+
+## 8. Reseñas de Google
+
+> [!WARNING]
+> **Guardar estas reseñas va contra los términos de Google. Hay que decidirlo
+> antes de poner la clave en producción.** Los
+> [términos de Google Maps Platform](https://cloud.google.com/maps-platform/terms)
+> prohíben copiar y guardar reseñas (3.2.3.a) y cachear contenido (3.2.3.b). De
+> lo que guarda este módulo, las
+> [normas de la Places API](https://developers.google.com/maps/documentation/places/web-service/policies)
+> solo permiten el `place_id`. El riesgo es que Google suspenda la clave o el
+> proyecto. El módulo las guarda porque es lo que se pidió y porque sin
+> guardarlas no hay histórico. La alternativa está en
+> [8.5](#85-la-alternativa-que-sí-cumple-los-términos).
+
+`src/resenas/` trae de Google la ficha del negocio una vez al mes, acumula las
+reseñas en MySQL y las sirve al frontend. Tiene las cuatro capas de los pilotos
+de la Fase 3, con dos puertos: `ResenasGooglePort` y `ResenasRepositoryPort`.
+
+| Ruta | Quién | Qué hace |
+| --- | --- | --- |
+| `GET /resenas?page=1&limit=10` | Cualquiera | Devuelve `{ data, pagination, resumen }`. `limit` llega a 100. |
+| `POST /admin/resenas/sincronizar` | Administrador | Sincroniza ya. 200 con el recuento, 409 si ya hay una en curso, 502 con el motivo si falla Google, 503 sin credenciales. |
+
+### 8.1 Puesta en producción
+
+**En este orden**, porque la aplicación no migra al arrancar:
+
+1. **Google Cloud:** habilitar la **Places API (New)** y crear una clave
+   restringida a esa API. El módulo gasta una llamada al mes; hay 1 000 gratis.
+2. **Migración, antes de desplegar.** Con las variables `DB_*` de producción en el
+   entorno, que mandan sobre `.env`:
+
+   ```bash
+   pnpm run migration:run
+   ```
+
+   Al revés no se cae nada más, pero `GET /resenas` responde 500 hasta que se
+   ejecute (comprobado arrancando sin las tablas).
+3. **Variables de entorno**, las dos opcionales:
+
+   | Variable | Qué es |
+   | --- | --- |
+   | `GOOGLE_PLACES_API_KEY` | La clave del paso 1. |
+   | `GOOGLE_PLACE_ID` | El identificador del negocio, `ChIJ…`. Sale del [buscador de Google](https://developers.google.com/maps/documentation/places/web-service/place-id). |
+
+   Si falta alguna, la aplicación arranca igual, lo avisa una vez en el log y no
+   llama a Google. Si falta `GOOGLE_PLACE_ID`, además, `GET /resenas` devuelve la
+   lista vacía con la forma de siempre.
+
+> [!CAUTION]
+> `migration:revert` borra las dos tablas y con ellas el histórico, que **no se
+> puede recuperar**: Google no vuelve a entregar las reseñas antiguas.
+
+### 8.2 Google solo entrega 5 reseñas
+
+Confirmado en la
+[referencia de la API](https://developers.google.com/maps/documentation/places/web-service/reference/rest/v1/places):
+`reviews` trae 5 como mucho, **por relevancia y no por fecha**, y `places.get` no
+tiene ningún parámetro para paginar ni para reordenar. De ahí sale el diseño:
+
+- **Se acumula.** Cada sincronización añade las que no estaban y actualiza las que
+  repite, emparejando por el identificador de Google. Nunca borra.
+- **El histórico empieza el día que se active**, y puede tardar en crecer: si las
+  cinco más relevantes no cambian, ese mes no entra ninguna.
+- **La media y el total son los de Google**, que cuenta todas las reseñas. No se
+  pueden calcular con las pocas que se guardan. Por eso `resumen.totalResenas`
+  suele ser mayor que `pagination.totalItems`.
+- **Una reseña que sale de esas cinco se queda como estaba**, aunque su autor la
+  edite o la borre en Google. Para ocultar una a mano:
+  `UPDATE google_resenas SET eliminado_en = NOW() WHERE resena_id = '…'`. La
+  sincronización no la hace reaparecer. Entre la caché del servidor y la de los
+  navegadores, puede tardar dos horas en dejar de verse.
+- **Google puede cambiar el `place_id`** de un negocio, y según su guía contesta
+  `NOT_FOUND` al antiguo. Hay que poner el nuevo en `GOOGLE_PLACE_ID`; las reseñas
+  anteriores siguen en la tabla, pero dejan de salir en el listado.
+
+### 8.3 Decisiones que no son evidentes
+
+| Decisión | Por qué | Medido |
+| --- | --- | --- |
+| Se comprueba **cada día** a las 3:00 y se llama a Google si han pasado 30 días | Un cron mensual con «solo si ha pasado más de un mes» se salta meses: la fecha se guarda después del disparo, así que tras un mes de 30 días o menos aún no toca | En 730 días simulados con el planificador real: 14 sincronizaciones y huecos de 61 días con el mensual; 24 y huecos de 31 con el diario |
+| También se comprueba **al arrancar**, sin esperar | Si el servidor estaba apagado, se pone al día solo. Ni Google ni la base de datos frenan el arranque | Con la app real: reiniciar no gasta otra llamada, y tras 40 días parada se sincroniza sola |
+| La caché está en `ResenasService` y no en un `CacheInterceptor` | El interceptor usa la URL como clave: en una ruta pública, cada `?_t=…` inventado guarda otra copia, y nada limpia las caducadas. Además, así se invalida al sincronizar | Con el interceptor, 3 000 peticiones con `_t` distinto: 3 000 lecturas y 38 MB retenidos. Ahora, una lectura por página y hora, y 50 páginas en memoria como mucho |
+| Un solo `INSERT … ON DUPLICATE KEY UPDATE` | Con leer primero y guardar después, dos instancias a la vez insertan la misma reseña y una falla | Leyendo antes, 40 rondas de 40 con `ER_DUP_ENTRY`. Así, en 400 rondas simultáneas no se perdió ni se repitió ninguna; en una, MySQL canceló a una de las dos por interbloqueo y la otra terminó |
+| Sin cerrojo entre instancias | El proyecto no tiene ese patrón, y no hace falta: lo peor es una llamada de más. Las demás instancias ven los datos nuevos en una hora como mucho | — |
+| Sin índice para el listado | MySQL no lo usa | Con 600 reseñas recorre la tabla igual, en 3 ms |
+
+### 8.4 Lo que le toca al frontend
+
+`GET /resenas` manda todos los datos que hacen falta para cumplir las
+[normas de Google](https://developers.google.com/maps/documentation/places/web-service/policies)
+al enseñar reseñas. Pintarlos es cosa del frontend.
+
+- **Obligatorio:** la foto del autor y, si cabe, su nombre con el enlace a su
+  perfil (`autorFotoUrl`, `autor`, `autorPerfilUrl`); el enlace a la reseña
+  (`url`); que vienen de **Google Maps**; y un aviso de cómo se eligen y se
+  ordenan. Aquí son una selección que hace Google, de la más nueva a la más
+  antigua.
+- **Recomendado:** avisar de que el texto es una traducción cuando `traducida` es
+  `true` (el original va en `textoOriginal`) y ofrecer el enlace para denunciar
+  la reseña (`urlDenuncia`).
+
+Todo puede venir a `null` menos `id`, `calificacion` y `traducida`: hay reseñas
+de solo estrellas.
+
+### 8.5 La alternativa que sí cumple los términos
+
+Como dueña del negocio, Viadca puede usar la
+[Business Profile API](https://developers.google.com/my-business/content/review-data),
+que entrega **todas** sus reseñas y no cinco. Pide autorización con OAuth y sus
+[normas](https://developers.google.com/my-business/content/policies) dejan
+guardarlas 30 días como mucho, así que cada sincronización tendría que
+reemplazarlas en vez de acumularlas. En el código cambian el adaptador de
+`ResenasGooglePort` y la sincronización, que hoy nunca borra; el endpoint, no.
+
+### 8.6 Cómo se comprobó
+
+- **88 pruebas nuevas, verificadas con mutación.** De 249 cambios hechos a
+  propósito en el código, 243 ponen alguna en rojo, y no hay ninguna prueba que
+  no caiga con al menos uno. De los otros seis, cuatro no cambian el resultado y
+  dos no tienen prueba: quitar `ResenasModule` de `AppModule` y las entidades de
+  `data-source.ts`. Se comprobaron arrancando la aplicación y preguntando a
+  TypeORM qué migración generaría.
+- **La migración, en MySQL 8.0.46:** `up`, `down` y otra vez `up`. Tras el `down`
+  no queda ninguna de las dos tablas; tras el `up` el esquema es idéntico, y las
+  otras diez tablas no cambian.
+- **La aplicación compilada**, con ese MySQL y un Google simulado: arranca sin
+  credenciales, no duplica al volver a sincronizar, reiniciarla no gasta otra
+  llamada y tras 40 días parada se pone al día sola. Sin las tablas, solo fallan
+  las rutas de reseñas.
+
+**Sin comprobar**, porque no había clave: una llamada a Google que salga bien y
+que Google mantenga el identificador de cada reseña de un mes a otro. Si lo
+cambiara, se duplicarían. Se ve en la segunda sincronización: en
+`Reseñas sincronizadas: N nuevas y M actualizadas`, M debería ser casi siempre
+mayor que cero.

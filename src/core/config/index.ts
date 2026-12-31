@@ -121,6 +121,17 @@ export const cleanupConfig = registerAs('cleanup', () => {
   };
 });
 
+export const resenasConfig = registerAs('resenas', () => {
+  const env = getEnv();
+
+  return {
+    apiKey: env.GOOGLE_PLACES_API_KEY,
+    placeId: env.GOOGLE_PLACE_ID,
+    /** Hacen falta las dos, y vacías (como en `.env.example`) no cuentan. */
+    configurado: Boolean(env.GOOGLE_PLACES_API_KEY && env.GOOGLE_PLACE_ID),
+  };
+});
+
 export const configuracionesRegistradas = [
   appConfig,
   databaseConfig,
@@ -128,6 +139,7 @@ export const configuracionesRegistradas = [
   cloudinaryConfig,
   mailConfig,
   cleanupConfig,
+  resenasConfig,
 ];
 
 export type AppConfig = ReturnType<typeof appConfig>;
@@ -136,3 +148,4 @@ export type AuthConfig = ReturnType<typeof authConfig>;
 export type CloudinaryConfig = ReturnType<typeof cloudinaryConfig>;
 export type MailConfig = ReturnType<typeof mailConfig>;
 export type CleanupConfig = ReturnType<typeof cleanupConfig>;
+export type ResenasConfig = ReturnType<typeof resenasConfig>;
