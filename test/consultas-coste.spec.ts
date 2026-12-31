@@ -263,30 +263,81 @@ describe('coste de las consultas de paquetes', () => {
       };
     }
 
-    it('hoy trae las tres colecciones enteras para usar una imagen de cada paquete', async () => {
+    it('la consulta de ids no une ninguna colección', async () => {
       const filas = [paquetePublico('1', [3, 1, 2, 0], [1, 0])];
-      const { repo, llamadas } = repoFalso({ find: filas });
+      const { repo, llamadas } = repoFalso({ find: filas, count: [1] });
       const publico = new PaquetesPublicoService(repo as never);
 
       await publico.findAllPublicSimple();
 
-      // `imagenes` entera, cuando el DTO solo lleva `primera_imagen`. Con
-      // `contenido` en `mediumtext`, cada imagen descartada es tráfico y
-      // memoria que no se usan.
-      const opciones = llamadas.find[0] as { relations: string[] };
-      expect(opciones.relations).toEqual([
-        'imagenes',
-        'destinos',
-        'mayoristas',
-      ]);
+      // Aquí se unen **dos** colecciones, así que la unión no suma: multiplica.
+      // Ocho imágenes por tres destinos son 24 filas por paquete para devolver
+      // uno. La consulta que elige la página no debe pagar eso.
+      const ids = llamadas.find[0] as {
+        relations?: string[];
+        select?: unknown;
+      };
+
+      expect(ids.relations).toBeUndefined();
+      expect(ids.select).toEqual({ id: true });
+    });
+
+    it('la consulta de datos sí trae las tres colecciones, ya acotada', async () => {
+      const filas = [paquetePublico('1', [3, 1, 2, 0], [1, 0])];
+      const { repo, llamadas } = repoFalso({ find: filas, count: [1] });
+      const publico = new PaquetesPublicoService(repo as never);
+
+      await publico.findAllPublicSimple();
+
+      const datos = llamadas.find[1] as {
+        relations: string[];
+        where: { id?: unknown };
+      };
+
+      expect(datos.relations).toEqual(['imagenes', 'destinos', 'mayoristas']);
+      // Y acotada a los ids de la página, no al catálogo.
+      expect(datos.where.id).toBeDefined();
+    });
+
+    it('cuenta y pide los ids a la vez, no encadenados', async () => {
+      const filas = [paquetePublico('1', [0], [0])];
+      let countResuelto = false;
+      let idsPedidosAntesDeResolverCount = false;
+
+      const repo = {
+        find: jest.fn((opciones: { select?: unknown }) => {
+          if (opciones.select) {
+            idsPedidosAntesDeResolverCount = !countResuelto;
+          }
+          return Promise.resolve(filas);
+        }),
+        count: jest.fn(
+          () =>
+            new Promise((resolve) =>
+              setTimeout(() => {
+                countResuelto = true;
+                resolve(1);
+              }, 10),
+            ),
+        ),
+        createQueryBuilder: jest.fn(),
+      };
+
+      await new PaquetesPublicoService(repo as never).findAllPublicSimple();
+
+      // Ninguna de las dos depende de la otra: encadenarlas sería un viaje de
+      // ida y vuelta de más en la ruta más transitada de la aplicación.
+      expect(idsPedidosAntesDeResolverCount).toBe(true);
     });
 
     it('la salida: primera imagen por `orden`, destinos ordenados y tipos únicos', async () => {
       const filas = [paquetePublico('1', [3, 1, 2, 0], [1, 0])];
-      const { repo } = repoFalso({ find: filas });
+      const { repo } = repoFalso({ find: filas, count: [1] });
       const publico = new PaquetesPublicoService(repo as never);
 
-      const [uno] = await publico.findAllPublicSimple();
+      const {
+        data: [uno],
+      } = await publico.findAllPublicSimple();
 
       expect(uno.primera_imagen).toBe('img-1-0');
       expect(uno.destinos.map((d) => d.ciudad)).toEqual([
@@ -299,12 +350,102 @@ describe('coste de las consultas de paquetes', () => {
     });
 
     it('sin imágenes, primera_imagen es null', async () => {
-      const { repo } = repoFalso({ find: [paquetePublico('1', [], [0])] });
+      const { repo } = repoFalso({
+        find: [paquetePublico('1', [], [0])],
+        count: [1],
+      });
       const publico = new PaquetesPublicoService(repo as never);
 
-      const [uno] = await publico.findAllPublicSimple();
+      const {
+        data: [uno],
+      } = await publico.findAllPublicSimple();
 
       expect(uno.primera_imagen).toBeNull();
+    });
+
+    describe('la envoltura de paginación', () => {
+      it('aplica page y limit a la consulta de ids', async () => {
+        const { repo, llamadas } = repoFalso({
+          find: [paquetePublico('1', [0], [0])],
+          count: [100],
+        });
+
+        await new PaquetesPublicoService(repo as never).findAllPublicSimple({
+          page: 3,
+          limit: 10,
+        });
+
+        expect(llamadas.find[0]).toMatchObject({ skip: 20, take: 10 });
+      });
+
+      it('sin parámetros devuelve la primera página de 12', async () => {
+        const { repo, llamadas } = repoFalso({
+          find: [paquetePublico('1', [0], [0])],
+          count: [100],
+        });
+
+        const respuesta = await new PaquetesPublicoService(
+          repo as never,
+        ).findAllPublicSimple();
+
+        // El contrato cambió, pero una petición sin parámetros tiene que seguir
+        // funcionando: devuelve una página, no el catálogo.
+        expect(llamadas.find[0]).toMatchObject({ skip: 0, take: 12 });
+        expect(respuesta.pagination).toEqual({
+          currentPage: 1,
+          totalPages: 9,
+          totalItems: 100,
+          itemsPerPage: 12,
+          hasNextPage: true,
+          hasPreviousPage: false,
+        });
+      });
+
+      it('con el catálogo vacío no se inventa una página cero', async () => {
+        const { repo } = repoFalso({ find: [], count: [0] });
+
+        const respuesta = await new PaquetesPublicoService(
+          repo as never,
+        ).findAllPublicSimple();
+
+        expect(respuesta.data).toEqual([]);
+        expect(respuesta.pagination.totalPages).toBe(1);
+        expect(respuesta.pagination.hasNextPage).toBe(false);
+      });
+
+      it('una página fuera de rango no lanza la consulta de datos', async () => {
+        const { repo, llamadas } = repoFalso({ find: [], count: [100] });
+
+        const respuesta = await new PaquetesPublicoService(
+          repo as never,
+        ).findAllPublicSimple({ page: 99, limit: 10 });
+
+        // `In([])` no filtra nada: sin este corte, la segunda consulta traería
+        // el catálogo entero con sus tres colecciones. Es el mismo fallo que ya
+        // apareció en el listado de administración, aquí evitado de antemano.
+        expect(llamadas.find).toHaveLength(1);
+        expect(respuesta.data).toEqual([]);
+        // Y el paginador sigue recibiendo los totales reales.
+        expect(respuesta.pagination.totalItems).toBe(100);
+        expect(respuesta.pagination.hasPreviousPage).toBe(true);
+      });
+
+      it('ordena por fecha y desempata por id en las dos consultas', async () => {
+        const { repo, llamadas } = repoFalso({
+          find: [paquetePublico('1', [0], [0])],
+          count: [1],
+        });
+
+        await new PaquetesPublicoService(repo as never).findAllPublicSimple();
+
+        // `creadoEn` tiene precisión de segundo: dos paquetes creados en la
+        // misma importación empatan. Sin desempate, el reparto entre páginas
+        // cambia entre peticiones y una fila sale dos veces o ninguna.
+        const orden = { creadoEn: 'DESC', id: 'ASC' };
+        expect(llamadas.find[0]).toMatchObject({ order: orden });
+        // Y en la de datos, porque `IN` no conserva ningún orden.
+        expect(llamadas.find[1]).toMatchObject({ order: orden });
+      });
     });
 
     it('no ordena en su sitio: la colección original no se toca', async () => {
